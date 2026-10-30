@@ -2834,6 +2834,8 @@ export default function App() {
                     motionStatus={motionStatus}
                     onSave={handleProviderSettingsSave}
                     pushToTalkStatus={pushToTalkStatus}
+                    wakeWordBridge={resolveApi()?.wakeWord}
+                    activeWakeWordModel={config?.wakeWord?.model ?? null}
                     disabled={loadingConfig}
                   />
                 </section>

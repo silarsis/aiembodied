@@ -32,6 +32,12 @@ import type {
   ConversationSession,
 } from './conversation/types.js';
 import type { WakeWordDetectionEvent } from './wake-word/types.js';
+import type {
+  WakeWordModelInfo,
+  WakeWordTrainingJob,
+  WakeWordTrainingRequest,
+  WakeWordTrainingStatus,
+} from './wake-word/training/types.js';
 import type { PushToTalkStatus, TalkTriggerEvent } from './talk/types.js';
 import type { LatencyMetricName } from './metrics/types.js';
 import type { RealtimeEphemeralTokenRequest, RealtimeEphemeralTokenResponse } from './realtime/types.js';
@@ -168,6 +174,13 @@ export interface WakeWordBridge {
   onWake(listener: (event: WakeWordDetectionEvent) => void): () => void;
   /** Peak score of each burst of activity, including near misses below the threshold. */
   onPeak?(listener: (event: WakeWordDetectionEvent) => void): () => void;
+  /** The bundled wake words and any trained here, for the Settings page. */
+  listModels?(): Promise<WakeWordModelInfo[]>;
+  trainingStatus?(): Promise<WakeWordTrainingStatus>;
+  /** Train a new wake word in WSL; progress arrives through onTrainingProgress. */
+  train?(request: WakeWordTrainingRequest): Promise<WakeWordTrainingJob>;
+  cancelTraining?(): Promise<void>;
+  onTrainingProgress?(listener: (job: WakeWordTrainingJob) => void): () => void;
 }
 
 export interface TalkBridge {
@@ -334,6 +347,19 @@ const api: PreloadApi & { __bridgeReady: boolean; __bridgeVersion: string } = {
     onPeak: (listener) => {
       const channel = 'wake-word:peak';
       const handler = (_event: unknown, payload: WakeWordDetectionEvent) => listener(payload);
+      ipcRenderer.on(channel, handler);
+      return () => {
+        ipcRenderer.removeListener(channel, handler);
+      };
+    },
+    listModels: () => ipcRenderer.invoke('wake-word:list-models') as Promise<WakeWordModelInfo[]>,
+    trainingStatus: () => ipcRenderer.invoke('wake-word:training-status') as Promise<WakeWordTrainingStatus>,
+    train: (request: WakeWordTrainingRequest) =>
+      ipcRenderer.invoke('wake-word:train', request) as Promise<WakeWordTrainingJob>,
+    cancelTraining: () => ipcRenderer.invoke('wake-word:cancel-training') as Promise<void>,
+    onTrainingProgress: (listener) => {
+      const channel = 'wake-word:training-progress';
+      const handler = (_event: unknown, payload: WakeWordTrainingJob) => listener(payload);
       ipcRenderer.on(channel, handler);
       return () => {
         ipcRenderer.removeListener(channel, handler);

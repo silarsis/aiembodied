@@ -186,6 +186,10 @@ export class WakeWordService extends EventEmitter<WakeWordServiceEvents> {
 
     const handleExit = (code: number) => {
       this.logger.warn('Wake word worker exited', { code });
+      // After restart() the old worker exits once its replacement is already running.
+      if (this.worker !== worker && this.worker !== null) {
+        return;
+      }
       this.filter.reset();
       this.worker = null;
       this.started = false;
@@ -228,15 +232,30 @@ export class WakeWordService extends EventEmitter<WakeWordServiceEvents> {
     }, delay);
   }
 
+  /** Stop the worker and start a new one with `config` (another wake word model, say). */
+  async restart(config: WakeWordStartOptions): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    await this.stopWorker();
+    this.restartAttempts = 0;
+    this.lastConfig = config;
+    this.spawnWorker(config);
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
+    await this.stopWorker();
+  }
 
+  private async stopWorker(): Promise<void> {
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
     }
 
     if (!this.worker) {
+      this.started = false;
       return;
     }
 

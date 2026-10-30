@@ -417,3 +417,40 @@ describe('WakeWordService', () => {
     await service.dispose();
   });
 });
+
+describe('WakeWordService.restart', () => {
+  class ExitingWorker extends FakeWorker {
+    override postMessage(message?: unknown): void {
+      if ((message as { type?: string } | undefined)?.type === 'shutdown') {
+        setImmediate(() => this.emit('exit', 0));
+      }
+    }
+  }
+
+  it('swaps the worker for one with the new model, and the old exit does not detach it', async () => {
+    const workers = [new ExitingWorker(), new ExitingWorker()];
+    const spawned: WorkerOptions[] = [];
+    const factory: WorkerFactory = (_filename, options) => {
+      spawned.push(options);
+      return workers[spawned.length - 1] as unknown as ReturnType<WorkerFactory>;
+    };
+    const service = new WakeWordService({ logger, cooldownMs: 0, minConfidence: 0.5, workerFactory: factory });
+    const base = { keywordLabel: 'Hey Echo', threshold: 0.5 };
+    service.start({ ...base, modelPaths: { melspectrogram: 'mel.onnx', embedding: 'embedding.onnx', wakeWord: 'hey_echo.onnx' } });
+
+    await service.restart({
+      ...base,
+      keywordLabel: 'Hey Computer',
+      modelPaths: { melspectrogram: 'mel.onnx', embedding: 'embedding.onnx', wakeWord: 'hey_computer.onnx' },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(spawned).toHaveLength(2);
+    expect((spawned[1]?.workerData as { keywordLabel: string }).keywordLabel).toBe('Hey Computer');
+    const listener = vi.fn();
+    service.on('wake', listener);
+    const event: WakeWordDetectionEvent = { keywordLabel: 'Hey Computer', confidence: 0.9, timestamp: 1 };
+    workers[1]!.emit('message', { type: 'wake', event } satisfies WakeWordWorkerMessage);
+    expect(listener).toHaveBeenCalledWith(event);
+  });
+});

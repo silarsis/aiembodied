@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { z } from 'zod';
 import { BUILTIN_WAKE_WORD_MODELS } from '../wake-word/open-wake-word.js';
 import { DEFAULT_WEB_SEARCH_PROVIDER } from '../tools/web-search.js';
@@ -202,7 +203,7 @@ export class ConfigManager {
       vadSilenceDurationMs: typeof storedPreferences.vadSilenceDurationMs === 'number' ? storedPreferences.vadSilenceDurationMs : undefined,
       vadMinSpeechDurationMs: typeof storedPreferences.vadMinSpeechDurationMs === 'number' ? storedPreferences.vadMinSpeechDurationMs : undefined,
       featureFlags: this.parseFeatureFlags(this.env.FEATURE_FLAGS),
-      wakeWord: this.parseWakeWordConfig(),
+      wakeWord: this.wakeWordFor(this.storedProviders),
       metrics: this.parseMetricsConfig(),
     };
 
@@ -279,7 +280,7 @@ export class ConfigManager {
 
     this.storedProviders = mergeProviderPatch(this.storedProviders, sanitizeProviderPatch(patch));
     const providers = resolveProviderSettings(this.env, this.storedProviders);
-    this.config = { ...this.config, providers };
+    this.config = { ...this.config, providers, wakeWord: this.wakeWordFor(this.storedProviders) };
 
     if (this.preferencesStore) {
       const saved = await this.preferencesStore.load();
@@ -546,8 +547,30 @@ export class ConfigManager {
     return trimmed.length > 0 ? trimmed : undefined;
   }
 
+  /** The env wake word, unless the Settings page chose another model. */
+  private wakeWordFor(saved: ProviderSettingsPatch): WakeWordConfig {
+    const config = this.parseWakeWordConfig();
+    const chosen = saved.wakeWord?.model?.trim();
+    if (!chosen) {
+      return config;
+    }
+    try {
+      const model = this.resolveWakeWordModel(chosen);
+      if (path.isAbsolute(model) && !existsSync(model)) {
+        throw new ConfigValidationError(`Wake word model not found: ${model}`);
+      }
+      return { ...config, model, keywordLabel: this.formatKeywordLabel(model) };
+    } catch (error) {
+      this.logger.warn('The chosen wake word model is unusable; using the default.', {
+        model: chosen,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return config;
+    }
+  }
+
   private parseWakeWordConfig(): WakeWordConfig {
-    const model = this.resolveWakeWordModel();
+    const model = this.resolveWakeWordModel(this.env.WAKE_WORD_MODEL);
     const keywordLabel = this.env.WAKE_WORD_KEYWORD_LABEL?.trim() || this.formatKeywordLabel(model);
 
     const threshold = this.parseNumberInRange({
@@ -573,9 +596,9 @@ export class ConfigManager {
     return WakeWordSchema.parse({ model, keywordLabel, threshold, cooldownMs, deviceIndex });
   }
 
-  /** WAKE_WORD_MODEL is a builtin openWakeWord model name or a path to a custom .onnx model. */
-  private resolveWakeWordModel(): string {
-    const raw = this.env.WAKE_WORD_MODEL?.trim();
+  /** A builtin openWakeWord model name or a path to a custom .onnx model (WAKE_WORD_MODEL, or the setting). */
+  private resolveWakeWordModel(value: string | undefined): string {
+    const raw = value?.trim();
     if (!raw) {
       return DEFAULT_WAKE_WORD_MODEL;
     }

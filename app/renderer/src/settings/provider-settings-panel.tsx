@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type {
   ProviderSettings,
   ProviderSettingsPatch,
@@ -6,6 +6,9 @@ import type {
 import type { LocalVoiceStatus } from '../../../main/src/local-voice/types.js';
 import type { AvatarMotionStatus } from '../avatar/types.js';
 import type { PushToTalkStatus } from '../../../main/src/talk/types.js';
+import type { WakeWordModelInfo } from '../../../main/src/wake-word/training/types.js';
+import type { WakeWordBridge } from '../preload-api.js';
+import { WakeWordModelPicker, WakeWordTrainingPanel } from './wake-word-settings.js';
 
 /** Suggestions only: every model field also takes any other model name. */
 const OPENAI_LLM_MODELS = ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4.1-nano', 'gpt-4o-mini', 'gpt-4o'];
@@ -44,6 +47,10 @@ export interface ProviderSettingsPanelProps {
   onSave(patch: ProviderSettingsPatch): Promise<void>;
   /** Whether the saved push-to-talk key could be registered. */
   pushToTalkStatus?: PushToTalkStatus | null;
+  /** Lists, and trains, wake words. */
+  wakeWordBridge?: WakeWordBridge;
+  /** The wake word model running now. */
+  activeWakeWordModel?: string | null;
   disabled?: boolean;
 }
 
@@ -54,9 +61,19 @@ export function ProviderSettingsPanel({
   motionStatus,
   onSave,
   pushToTalkStatus = null,
+  wakeWordBridge,
+  activeWakeWordModel = null,
   disabled = false,
 }: ProviderSettingsPanelProps) {
   const [draft, setDraft] = useState<ProviderSettings | null>(settings);
+  const [wakeWordModels, setWakeWordModels] = useState<WakeWordModelInfo[]>([]);
+  const loadWakeWordModels = useCallback(() => {
+    void wakeWordBridge
+      ?.listModels?.()
+      .then(setWakeWordModels)
+      .catch(() => setWakeWordModels([]));
+  }, [wakeWordBridge]);
+  useEffect(loadWakeWordModels, [loadWakeWordModels]);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
 
@@ -344,6 +361,17 @@ export function ProviderSettingsPanel({
           />
         </SettingsGroup>
       ) : null}
+
+      <SettingsGroup title="Wake word" id="wake-word">
+        <WakeWordModelPicker
+          value={draft.wakeWord.model}
+          onChange={(model) => update('wakeWord', { model })}
+          activeModel={activeWakeWordModel}
+          models={wakeWordModels}
+          disabled={busy}
+        />
+        <WakeWordTrainingPanel bridge={wakeWordBridge} onTrained={loadWakeWordModels} />
+      </SettingsGroup>
 
       <SettingsGroup title="Talking without the wake word" id="talk">
         <ShortcutField

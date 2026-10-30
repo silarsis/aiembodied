@@ -410,6 +410,28 @@ describe('ConfigManager', () => {
     expect((await preferencesStore.load()).providers).toEqual({ talk: { shortcut: 'Alt+F9', tapToTalk: false } });
   });
 
+  it('uses the wake word chosen on the Settings page, falling back when its file is gone', async () => {
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const preferencesStore = new InMemoryPreferencesStore();
+    const manager = new ConfigManager({ env: {} as NodeJS.ProcessEnv, preferencesStore, logger });
+    await manager.load();
+
+    const chosen = await manager.setProviderSettings({ wakeWord: { model: 'hey_jarvis' } });
+    expect(chosen.wakeWord).toMatchObject({ model: 'hey_jarvis', keywordLabel: 'Hey Jarvis' });
+    expect(chosen.providers.wakeWord).toEqual({ model: 'hey_jarvis' });
+
+    const trained = path.join(__dirname, 'fixtures', 'wake-word', 'hey_computer.onnx');
+    const missing = await manager.setProviderSettings({ wakeWord: { model: trained } });
+    expect(missing.wakeWord).toMatchObject({ model: 'hey_echo', keywordLabel: 'Hey Echo' });
+    expect(logger.warn).toHaveBeenCalledWith(
+      'The chosen wake word model is unusable; using the default.',
+      expect.objectContaining({ model: trained }),
+    );
+
+    const reset = await manager.setProviderSettings({ wakeWord: { model: '' } });
+    expect(reset.wakeWord.model).toBe('hey_echo');
+  });
+
   it('reads the key from OPENAI_API_KEY and removes a saved key on request', async () => {
     const fromEnv = new ConfigManager({ env: { OPENAI_API_KEY: 'sk-env' } as NodeJS.ProcessEnv });
     await fromEnv.load();

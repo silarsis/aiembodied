@@ -16,6 +16,8 @@ import { createAppDiagnostics } from './logging/app-diagnostics.js';
 import { CrashGuard } from './crash-guard.js';
 import { WakeWordService } from './wake-word/wake-word-service.js';
 import { resolveOpenWakeWordModelPaths } from './wake-word/open-wake-word.js';
+import { WakeWordTrainer } from './wake-word/training/wake-word-trainer.js';
+import type { WakeWordTrainingRequest } from './wake-word/training/types.js';
 import { ConversationManager } from './conversation/conversation-manager.js';
 import type {
   ConversationAppendMessagePayload,
@@ -136,6 +138,9 @@ try {
 const diagnostics = createAppDiagnostics({ logger });
 let mainWindow: BrowserWindow | null = null;
 let wakeWordService: WakeWordService | null = null;
+/** The wake word model the service is running, so a Settings change can swap it. */
+let runningWakeWordModel: string | null = null;
+let wakeWordTrainer: WakeWordTrainer | null = null;
 const pushToTalk = new PushToTalkShortcut({
   globalShortcut,
   onPress: () => {
@@ -499,6 +504,18 @@ async function applyProviderSettings(manager: ConfigManager): Promise<void> {
 
   pushToTalk.apply(providers.talk?.shortcut ?? '');
 
+  const { wakeWord } = config;
+  if (wakeWordService && runningWakeWordModel !== null && runningWakeWordModel !== wakeWord.model) {
+    logger.info('Switching wake word model', { from: runningWakeWordModel, to: wakeWord.model });
+    runningWakeWordModel = wakeWord.model;
+    await wakeWordService.restart({
+      modelPaths: resolveOpenWakeWordModelPaths(WAKE_WORD_ASSETS_DIRECTORY, wakeWord.model),
+      keywordLabel: wakeWord.keywordLabel,
+      threshold: wakeWord.threshold,
+      deviceIndex: wakeWord.deviceIndex,
+    });
+  }
+
   await refreshVrmaGenerationService(manager, 'secret-update');
 }
 
@@ -709,6 +726,20 @@ function registerIpcHandlers(
     return nextConfig;
   });
   ipcMain.handle('talk:get-shortcut-status', () => pushToTalk.getStatus());
+  ipcMain.handle('wake-word:list-models', () => wakeWordTrainer?.listModels() ?? []);
+  ipcMain.handle('wake-word:training-status', () => {
+    if (!wakeWordTrainer) {
+      throw new Error('Wake word training is unavailable.');
+    }
+    return wakeWordTrainer.status();
+  });
+  ipcMain.handle('wake-word:train', (_event, request: WakeWordTrainingRequest) => {
+    if (!wakeWordTrainer) {
+      throw new Error('Wake word training is unavailable.');
+    }
+    return wakeWordTrainer.start(request);
+  });
+  ipcMain.handle('wake-word:cancel-training', () => wakeWordTrainer?.cancel());
   registerConfigHandler('config:test-secret', (_event, key: ConfigSecretKey) => manager.testSecret(key));
   registerConfigHandler('config:set-audio-devices', (_event, preferences) =>
     manager.setAudioDevicePreferences(preferences),
@@ -1430,7 +1461,21 @@ app.whenReady().then(async () => {
     logger.info('Wake word service ready', info);
   });
 
+  wakeWordTrainer = new WakeWordTrainer({
+    modelsDirectory: path.join(app.getPath('userData'), 'wake-words'),
+    // The scripts live in the repo, so training is a development-machine feature.
+    scriptsDirectory: path.resolve(__dirname, '../../../services/wakeword'),
+    distro: process.env.WAKE_WORD_TRAINING_DISTRO?.trim() || undefined,
+    logger,
+  });
+  wakeWordTrainer.on('progress', (job) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('wake-word:training-progress', job);
+    }
+  });
+
   try {
+    runningWakeWordModel = appConfig.wakeWord.model;
     wakeWordService.start({
       modelPaths: resolveOpenWakeWordModelPaths(WAKE_WORD_ASSETS_DIRECTORY, appConfig.wakeWord.model),
       keywordLabel: appConfig.wakeWord.keywordLabel,

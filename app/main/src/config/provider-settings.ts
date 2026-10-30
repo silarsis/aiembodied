@@ -48,6 +48,11 @@ export interface ProviderSettings {
   };
   /** services/speech, used by local STT and Kokoro TTS. */
   speechServiceUrl: string;
+  /** The wake word. */
+  wakeWord: {
+    /** A bundled model name (hey_echo) or a trained .onnx path; empty uses WAKE_WORD_MODEL or the default. */
+    model: string;
+  };
   /** Starting to talk without the wake word. */
   talk: {
     /** Electron accelerator for the global push-to-talk key, e.g. CommandOrControl+Shift+Space; empty turns it off. */
@@ -89,6 +94,9 @@ export const DEFAULT_PROVIDER_SETTINGS: ProviderSettings = {
     openaiModel: 'gpt-4.1-mini',
   },
   speechServiceUrl: 'http://127.0.0.1:8192',
+  wakeWord: {
+    model: '',
+  },
   talk: {
     // Akari's choice on Windows.
     shortcut: 'CommandOrControl+Shift+Space',
@@ -150,6 +158,7 @@ export function sanitizeProviderPatch(input: unknown): ProviderSettingsPatch {
   const tts = section('tts');
   const motion = section('motion');
   const talk = section('talk');
+  const wakeWord = section('wakeWord');
 
   const patch: ProviderSettingsPatch = {
     llm: compact({
@@ -176,6 +185,7 @@ export function sanitizeProviderPatch(input: unknown): ProviderSettingsPatch {
       openaiModel: text(motion.openaiModel),
     }),
     speechServiceUrl: text(raw.speechServiceUrl),
+    wakeWord: compact({ model: optionalText(wakeWord.model) }),
     talk: compact({
       shortcut: optionalText(talk.shortcut),
       tapToTalk: flag(talk.tapToTalk),
