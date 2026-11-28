@@ -16,6 +16,7 @@ import {
   type SceneBridge,
   type SceneEnv,
 } from '../../src/rooms/scene-executor.js';
+import type { Pose } from '../../src/rooms/pose-math.js';
 import { motionToWorld, type RootPose } from '../../src/rooms/scene-frames.js';
 import { builtInRoom } from './fixtures.js';
 
@@ -34,6 +35,12 @@ class FakeEnv implements SceneEnv {
   approached: string[] = [];
   approachSeat(objectId: string): void {
     this.approached.push(objectId);
+  }
+  seatEndPoses: Array<[string, Pose]> = [];
+  failSeatEndPose = false;
+  setSeatEndPose(objectId: string, pose: Pose): void {
+    if (this.failSeatEndPose) throw new Error('no room');
+    this.seatEndPoses.push([objectId, pose]);
   }
   planWorld(): PlanWorld {
     return {
@@ -227,6 +234,27 @@ describe('SceneActionExecutor', () => {
 
   it('ignores chunks from streams it did not start', () => {
     expect(executor.handleChunk(chunk('other', 0))).toBe(false);
+  });
+
+  it('hands the pose a sit ends in to the seat from its last chunk only, and keeps playing if the seat cannot use it', async () => {
+    const pose: Pose = { bones: {}, hips: [0, 0.5, 0] };
+    executor.submit([{ kind: 'sit', objectId: 'sofa' }]);
+    await until(() => bridge.requests.length === 1);
+    const chunks = Math.ceil(bridge.requests[0]!.duration! / 2);
+    const ends = Array.from({ length: chunks }, () => undefined);
+    await playStream(executor, bridge, 's1', ends, 'sess-1');
+    await until(() => !executor.busy);
+    const hooks = bridge.played.map((entry) => entry.hooks.onEndPose);
+    expect(hooks.slice(0, -1).every((hook) => hook === undefined)).toBe(true);
+    expect(hooks.at(-1)).toBeDefined();
+    hooks.at(-1)!(pose);
+    expect(env.seatEndPoses).toEqual([['sofa', pose]]);
+    env.failSeatEndPose = true;
+    expect(() => hooks.at(-1)!(pose)).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('could not solve the seated pose'),
+      expect.any(Error),
+    );
   });
 
   it('sits, holds, and keeps the session, then inserts a stand before walking', async () => {
@@ -597,12 +625,16 @@ describe('SceneActionExecutor', () => {
       hipsPosition(): [number, number, number] {
         return [0, 0.55, -0.4];
       }
-      miss(end: ContactReport['end'], objectId: string | null = 'sofa'): ContactReport {
+      miss(
+        end: ContactReport['end'],
+        objectId: string | null = 'sofa',
+        seconds = 1.5,
+      ): ContactReport {
         const report: ContactReport = {
           end,
           objectId,
           distance: 0.12,
-          seconds: 0.3,
+          seconds,
           actual: [0.1, 0.49, -0.1],
           animated: [0.1, 0.52, 0.1],
         };
@@ -807,17 +839,11 @@ describe('SceneActionExecutor', () => {
       expect(executor.getState()).toMatchObject({ posture: 'seated', seat: { session: 'sess-1' } });
     });
 
-    it('ignores a miss on a limb the action did not aim at unless it lasts over a second', async () => {
+    it('ignores a short miss: the sit aims no leg joints, so only a miss that lasts over a second counts', async () => {
       await sitDown();
-      // Hands are never settled; a foot with no target and a short miss is left alone.
+      // Hands are never settled; a foot that has only just missed is left alone.
       contactEnv.miss('leftHand');
-      const planned = (
-        executor as unknown as {
-          streams: Map<string, { planned: { request: { targets: Array<{ joint?: string }> } } }>;
-        }
-      ).streams.get('s1')!;
-      planned.planned.request.targets = planned.planned.request.targets.filter((t) => !t.joint);
-      contactEnv.miss('leftFoot');
+      contactEnv.miss('leftFoot', 'sofa', 0.3);
       await playStream(executor, bridge, 's1', [undefined, hold], 'sess-1');
       await until(() => !executor.busy);
       expect(bridge.requests).toHaveLength(1);
