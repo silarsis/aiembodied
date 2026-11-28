@@ -157,6 +157,7 @@ export class RoomSceneController {
     root: THREE.Object3D | null,
     humanoid?: AvatarRig['humanoid'] | null,
     restHipsHeight = 0,
+    vrm0 = false,
   ): void {
     this.sceneEnv.releaseHeld();
     this.avatar = root;
@@ -168,7 +169,7 @@ export class RoomSceneController {
     this.naturalHeight = root ? measureAvatarHeight(root) : 0;
     this.rig =
       root && humanoid
-        ? { scene: root, baseRotationY: root.rotation.y, humanoid, restHipsHeight }
+        ? { scene: root, baseRotationY: root.rotation.y, humanoid, restHipsHeight, vrm0 }
         : null;
     this.body = humanoid?.getNormalizedBoneNode('hips') ?? null;
     if (root && this.stage) this.placeAvatar();
@@ -180,6 +181,7 @@ export class RoomSceneController {
     root: THREE.Object3D | null,
     humanoid?: AvatarRig['humanoid'] | null,
     restHipsHeight = 0,
+    vrm0 = false,
   ): void {
     if (!root) {
       this.detachCompanion(id);
@@ -187,7 +189,7 @@ export class RoomSceneController {
     }
     // A reloaded model: whatever the old body carried goes back before the rig changes.
     this.companionEnvs.get(id)?.releaseHeld();
-    this.companions.attach(id, root, humanoid, restHipsHeight);
+    this.companions.attach(id, root, humanoid, restHipsHeight, vrm0);
     if (humanoid && !this.companionEnvs.has(id)) {
       this.companionEnvs.set(
         id,

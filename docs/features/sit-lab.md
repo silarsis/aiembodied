@@ -9,3 +9,12 @@ A dev-only harness for comparing ways of correcting a bad sitting pose (body sun
 - `ContactBody.capsulesNow` exists for the lab's measurements.
 
 Run it with `experiments/sit-lab/RUNBOOK.md`.
+
+## Results (410 trials, real ARDY)
+
+Design doc: https://claude.ai/artifact/X5FWHyDKnT2P2LBb6jsQYF
+
+- The knee and ankle `joint` targets the app used to send for a sit were followed only to about 15 cm, made ARDY turn the feet about 180 degrees (toes 120 to 170 degrees, sometimes the head) and caused most elbow twists. They are gone from `planSit`. Without them ARDY sinks the pelvis and folds the shins into the seat base (about 0.27 m end penetration).
+- Only pose optimisation fixed that: end furniture penetration 0.054 m (armchair) and 0.072 m (sofa), feet in front of the seat 9 of 9, about 5 to 6 degrees mean shape change, best vision scores, and it looks natural. The old seat fit plus contact shift left 0.24 to 0.27 m.
+- That solve is now the app's landing step (`rooms/seat-pose-solve.ts`, see the sitting section of [3d-rooms.md](3d-rooms.md)). The lab's `baseline` method runs the app pipeline, so it shows the solve; the report of each baseline trial carries the solve's trace snapshot. `poseOptimise` calls the same solve with its weights and blend as parameters. The shared pose maths, rig, measurement and destination code live in `rooms/` and the lab imports them, never the reverse.
+- Lab runner: a start outside the room shell is an error for that trial only; the sofa three-quarter camera takes the side with a clear line to the legs (coffee table).

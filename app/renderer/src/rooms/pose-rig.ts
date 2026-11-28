@@ -1,10 +1,9 @@
 import * as THREE from 'three';
-import { ContactBody } from '../rooms/contact-body.js';
-import type { Quat, Vec3 } from './pose-math.js';
-import type { Pose } from './types.js';
+import { ContactBody } from './contact-body.js';
+import type { Pose, Quat, Vec3 } from './pose-math.js';
 
 /** The bones the motion model drives. Fingers, eyes and the jaw are never animated by it. */
-const TRACKED_BONES = [
+export const TRACKED_BONES = [
   'hips',
   'spine',
   'chest',
@@ -44,7 +43,7 @@ const UP = new THREE.Vector3(0, 1, 0);
  * The avatar as the lab sees it: poses in and out as plain data, bone positions in the world, and the root
  * moved as a whole (a shift and a turn about a pivot) from where it stood when the lab took it over.
  */
-export class LabRig {
+export class PoseRig {
   readonly scene: THREE.Object3D;
   readonly restHipsHeight: number;
   /** Tracked bones this avatar has. */

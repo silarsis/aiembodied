@@ -3,7 +3,7 @@
  * calls. Nothing runs by itself; every trial is stepped by the lab at a fixed 1/30 s.
  */
 import { setAssetUrlResolver } from '../rooms/asset-url.js';
-import { destinationFor, type Destination } from './destination.js';
+import { destinationFor, type Destination } from '../rooms/seat-destination.js';
 import { LabWorld } from './lab-world.js';
 import { describeMethods } from './methods/index.js';
 import { captureView, runTrial, type TrialResult } from './trial.js';

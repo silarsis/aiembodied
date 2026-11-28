@@ -3,7 +3,7 @@
  * end pose against the seat, and keep the best. Nothing is corrected afterwards.
  */
 import type { StreamRequestPlan } from '../../rooms/scene-actions.js';
-import { hingeExcessDeg } from '../metrics.js';
+import { hingeExcessDeg } from '../../rooms/hinge-limits.js';
 import {
   numberParam,
   type Method,

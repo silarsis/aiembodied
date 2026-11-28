@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { FrameMeasurer, restSelfOverlaps, type Capsule } from '../../src/sit-lab/measure.js';
-import type { Vec3 } from '../../src/sit-lab/pose-math.js';
-import { buildStubRig, SOFA } from './helpers.js';
+import { FrameMeasurer, restSelfOverlaps, type Capsule } from '../../src/rooms/seat-measure.js';
+import type { Vec3 } from '../../src/rooms/pose-math.js';
+import { buildStubRig, seatedPose, SOFA } from './seat-fixtures.js';
 
 function measurerWithRest(rest: readonly Capsule[]): FrameMeasurer {
   return new FrameMeasurer(
@@ -62,5 +62,38 @@ describe('self penetration', () => {
     ]);
     expect(result.pair).toBe('rightHand/pelvis');
     expect(result.depth).toBeCloseTo(0.1, 5);
+  });
+});
+
+describe('arms against the torso', () => {
+  it('counts an upper arm pressed into the chest, beyond the overlap it has at rest', () => {
+    const chest = capsule('chest', [0, 1.2, 0], [0, 1.4, 0], 0.13);
+    const arm = (x: number) => capsule('leftUpperArm', [x, 1.3, 0], [x, 1.3, 0.2], 0.045);
+    const measurer = measurerWithRest([chest, arm(0.2)]);
+    expect(measurer.selfPenetration([chest, arm(0.2)])).toEqual({ depth: 0, pair: null });
+    const pressed = measurer.selfPenetration([chest, arm(0.12)]);
+    expect(pressed.pair).toBe('leftUpperArm/chest');
+    expect(pressed.depth).toBeCloseTo(0.055, 5);
+  });
+});
+
+describe('calf clearance', () => {
+  function clearance(thighDegrees: number, frontEdge = SOFA.frontEdge): number {
+    const rig = buildStubRig();
+    const measurer = new FrameMeasurer(
+      rig,
+      { ...SOFA, frontEdge },
+      { colliders: null, surfaceAt: () => SOFA.surfaceY },
+      null,
+      restSelfOverlaps(rig.capsules()),
+    );
+    rig.writePose(seatedPose(rig, 0.55, thighDegrees, 90));
+    return measurer.measure().calfClearance;
+  }
+
+  it('is positive for shins hanging in front of the seat base and negative when they are pressed into it', () => {
+    // The knee is 0.43 m past the sit point and the shin's radius 0.05: a seat ending 0.3 m out clears it by 0.08.
+    expect(clearance(90, 0.3)).toBeCloseTo(0.08, 3);
+    expect(clearance(40)).toBeLessThan(0);
   });
 });

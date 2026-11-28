@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { StreamRequestPlan } from '../../src/rooms/scene-actions.js';
 import { describeMethods, findMethod } from '../../src/sit-lab/methods/index.js';
 import { resolveParams } from '../../src/sit-lab/methods/types.js';
-import { buildStubRig, contextFor, holdMotion, seatedPose, sofaPhysics, SOFA } from './helpers.js';
+import { buildStubRig, seatedPose, sofaPhysics, SOFA } from '../rooms/seat-fixtures.js';
+import { contextFor, holdMotion } from './helpers.js';
 
 describe('method parameters', () => {
   it('lists the ten methods with documented, in-range defaults', () => {

@@ -96,6 +96,14 @@ function startFor(plan, name, seat, facingDeg) {
   return { x, z, heading: (facingDeg + spec.bearingDeg + 180) % 360 };
 }
 
+/** An error message when `start` lies outside the room's floor (centred on the origin), else null. */
+function outsideShell(shell, start) {
+  const halfWidth = shell.width / 2;
+  const halfDepth = shell.depth / 2;
+  if (Math.abs(start.x) <= halfWidth && Math.abs(start.z) <= halfDepth) return null;
+  return `The start (${start.x.toFixed(2)}, ${start.z.toFixed(2)}) is outside the room shell (x within ${halfWidth}, z within ${halfDepth}); use a smaller distance or another bearing in the plan.`;
+}
+
 function save(file, data) {
   writeFileSync(file, JSON.stringify(data));
 }
@@ -181,13 +189,21 @@ try {
           skipped += 1;
           continue;
         }
+        const start = startFor(plan, startName, seat, info.seatFacingDeg);
+        const outside = outsideShell(roomJson.shell, start);
+        if (outside) {
+          // A bad start is the plan's mistake, not the lab's: say so for this trial and carry on with the rest.
+          failed += 1;
+          writeFileSync(`${base}.error.txt`, outside);
+          console.log(`${trialId}: ERROR ${outside}`);
+          continue;
+        }
         const trial = {
           method: method.method,
           params: method.params ?? {},
           seed,
-          start: startFor(plan, startName, seat, info.seatFacingDeg),
+          start,
           ...(method.prompt ? { prompt: method.prompt } : {}),
-          ...(plan.jointTargets === false ? { jointTargets: false } : {}),
         };
         try {
           const result = await page.evaluate((t) => window.sitLab.runTrial(t), trial);

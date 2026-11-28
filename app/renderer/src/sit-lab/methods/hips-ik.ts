@@ -7,9 +7,9 @@ import * as THREE from 'three';
 import { solveTwoBone } from '../../rooms/contact-math.js';
 import { seatedContactY } from '../../rooms/seat-fit.js';
 import { CAPSULE_RADII } from '../../rooms/contact-body.js';
-import { alongSeat } from '../destination.js';
-import { FURNITURE_CLEAR, furnitureDepth } from '../measure.js';
-import { smoothstep, type Vec3 } from '../pose-math.js';
+import { alongSeat } from '../../rooms/seat-destination.js';
+import { FURNITURE_CLEAR, furnitureDepth } from '../../rooms/seat-measure.js';
+import { smoothstep, type Vec3 } from '../../rooms/pose-math.js';
 import { STEP_S } from '../types.js';
 import { numberParam, type Corrector, type Method, type MethodContext } from './types.js';
 

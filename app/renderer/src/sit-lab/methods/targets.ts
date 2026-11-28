@@ -10,8 +10,7 @@ import type {
 import { SETTLE_PROMPT, type StreamRequestPlan } from '../../rooms/scene-actions.js';
 import { heightToMotion, worldToMotion, worldYawToMotion } from '../../rooms/scene-frames.js';
 import { legPoints, type LegPoints, type LegSpec } from '../destination.js';
-import type { Vec3 } from '../pose-math.js';
-import type { Pose } from '../types.js';
+import type { Pose, Vec3 } from '../../rooms/pose-math.js';
 import {
   numberParam,
   type Method,
@@ -60,10 +59,6 @@ function jointTargets(
     joint,
     position: motionPoint(ctx, points[key]),
   }));
-}
-
-function withoutJointTargets(request: StreamRequestPlan): AvatarMotionTarget[] {
-  return (request.targets ?? []).filter((target) => target.joint === undefined);
 }
 
 /** The last held pelvis target of a sit plan: the one that pins the root, height and heading on the seat. */
@@ -149,7 +144,7 @@ function legTargetRequest(
   return {
     ...base,
     targets: [
-      ...withoutJointTargets(base),
+      ...(base.targets ?? []),
       ...jointTargets(
         ctx,
         points,

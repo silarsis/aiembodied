@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { FrameMeasure } from '../../src/sit-lab/measure.js';
-import { computeMetrics, hingeExcessDeg, type MetricsInput } from '../../src/sit-lab/metrics.js';
-import { quatMultiply } from '../../src/sit-lab/pose-math.js';
-import type { Pose } from '../../src/sit-lab/types.js';
-import { axisAngle } from './helpers.js';
+import type { FrameMeasure } from '../../src/rooms/seat-measure.js';
+import { hingeExcessDeg } from '../../src/rooms/hinge-limits.js';
+import { quatMultiply, type Pose } from '../../src/rooms/pose-math.js';
+import { computeMetrics, type MetricsInput } from '../../src/sit-lab/metrics.js';
+import { axisAngle } from '../rooms/seat-fixtures.js';
 
 function measure(over: Partial<FrameMeasure> = {}): FrameMeasure {
   return {
     furniturePen: 0,
+    calfClearance: 1,
     selfPen: 0,
     selfPenPair: null,
     seatGap: 0,

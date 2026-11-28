@@ -5,7 +5,7 @@ import {
   toWire,
   tracksFromChunks,
 } from '../../src/sit-lab/motion-source.js';
-import type { Vec3 } from '../../src/sit-lab/pose-math.js';
+import type { Vec3 } from '../../src/rooms/pose-math.js';
 import { SIT_REQUEST } from './helpers.js';
 
 const hipsAt: Vec3 = [0, 1, 0];

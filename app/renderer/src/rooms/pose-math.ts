@@ -1,10 +1,16 @@
 /**
- * Plain-array maths for the sit lab: rotation angles, swing/twist, segment distances and small helpers.
+ * Plain-array maths for poses and seats: rotation angles, swing/twist, segment distances and small helpers.
  * Quaternions are [x, y, z, w]; angles are degrees unless a name says otherwise.
  */
 
 export type Vec3 = [number, number, number];
 export type Quat = [number, number, number, number];
+
+/** Local rotation of every tracked bone plus the hips' local position (normalised-scene metres, before the root scale). */
+export interface Pose {
+  bones: Record<string, Quat>;
+  hips: Vec3;
+}
 
 const DEG = 180 / Math.PI;
 

@@ -4,9 +4,13 @@
  * motion ends in, and blended in over the descent. A body that cannot be cleared without leaving the seat is
  * placed at the best compromise and reported as infeasible.
  */
-import { FURNITURE_CLEAR, furnitureDepth, type Capsule, type Colliders } from '../measure.js';
-import { smoothstep, type Vec3 } from '../pose-math.js';
-import type { Pose } from '../types.js';
+import {
+  FURNITURE_CLEAR,
+  furnitureDepth,
+  type Capsule,
+  type Colliders,
+} from '../../rooms/seat-measure.js';
+import { smoothstep, type Pose, type Vec3 } from '../../rooms/pose-math.js';
 import { seatedContactY } from '../../rooms/seat-fit.js';
 import {
   numberParam,

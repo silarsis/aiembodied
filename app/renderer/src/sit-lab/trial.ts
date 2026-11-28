@@ -1,11 +1,11 @@
 import type { PlanWorld } from '../rooms/scene-actions.js';
 import { INITIAL_STATE, planAction, type PlannedStream } from '../rooms/scene-actions.js';
-import { destinationFor, horizontalDistance, type Destination } from './destination.js';
+import { destinationFor, horizontalDistance, type Destination } from '../rooms/seat-destination.js';
 import { evaluateRawPoses } from './raw-poses.js';
-import { FrameMeasurer, type FrameMeasure } from './measure.js';
+import { FrameMeasurer, type FrameMeasure } from '../rooms/seat-measure.js';
 import { computeMetrics, type TrialMetrics } from './metrics.js';
 import { appendTracks, requestMotion, toWire, tracksFromChunks } from './motion-source.js';
-import { quatAngleDeg, vecLength, vecSub, type Vec3 } from './pose-math.js';
+import { quatAngleDeg, vecLength, vecSub, type Pose, type Vec3 } from '../rooms/pose-math.js';
 import { withSitPrompt } from './methods/best-of-n.js';
 import { findMethod } from './methods/index.js';
 import { resolveParams, type MethodContext, type MotionClip } from './methods/types.js';
@@ -15,7 +15,6 @@ import {
   STEP_S,
   type LabSpec,
   type Params,
-  type Pose,
   type TrialSpec,
   type ViewName,
 } from './types.js';
@@ -28,6 +27,10 @@ const VIEW_DISTANCE = 2.4;
 /** How far inside the walls a close-up camera stays. */
 const WALL_MARGIN = 0.15;
 const MAX_VIEW_FOV = 100;
+const CAMERA_RISE = 0.35;
+/** The point the legs are judged visible at: just past the seat's front edge, a shin above the floor (metres). */
+const SIGHT_LEGS_AHEAD = 0.15;
+const SIGHT_LEGS_HEIGHT = 0.3;
 /** A joint the app's limits turned by less than this (degrees) is not reported. */
 const CLAMP_REPORT_DEG = 0.1;
 
@@ -41,7 +44,6 @@ export interface TrialResult {
   params: Params;
   seed: number;
   prompt: string | null;
-  jointTargets: boolean;
   start: { x: number; z: number; heading: number };
   label: string;
   metrics: TrialMetrics;
@@ -59,7 +61,7 @@ export interface TrialResult {
   modelMs: number;
   notes: string[];
   /** What the method reports about itself (for example that it could not clear the furniture), or null. */
-  methodReport: Record<string, number | boolean | string | number[]> | null;
+  methodReport: Record<string, unknown> | null;
   /** Joints the app's joint limits turned at the end pose, and by how many degrees. */
   limitClamps: Array<{ joint: string; deg: number }>;
   poses: { raw: Pose[]; final: Pose[]; rootShift: Vec3[] };
@@ -81,10 +83,33 @@ function roomToWall(
   );
 }
 
+/** The camera's line to the legs is sampled this often (metres), and the last stretch before the legs is not tested. */
+const SIGHT_STEP = 0.1;
+const SIGHT_END_MARGIN = 0.3;
+
+/** True when furniture (a coffee table, an armrest) stands between the camera and the point it is to see. */
+function sightBlocked(world: LabWorld, from: Vec3, to: Vec3): boolean {
+  const collision = world.stage.collision;
+  if (!collision) return false;
+  const length = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+  for (let d = 0; d < length - SIGHT_END_MARGIN; d += SIGHT_STEP) {
+    const t = d / length;
+    const y = from[1] + (to[1] - from[1]) * t;
+    const top = collision.surfaceAt(
+      from[0] + (to[0] - from[0]) * t,
+      from[2] + (to[2] - from[2]) * t,
+      from[1] + 1,
+    );
+    if (top !== null && top > y) return true;
+  }
+  return false;
+}
+
 /**
  * Where the camera stands for a named view, around `focus` (a seated pelvis), and where it looks. A seat near a wall
  * would put the camera outside the room, so the side views take whichever side has more room, and the camera moves
- * in, widening its lens to keep the framing.
+ * in, widening its lens to keep the framing. A side whose view of the legs is blocked by furniture is passed over
+ * when the other is clear.
  */
 function viewCamera(
   world: LabWorld,
@@ -109,9 +134,29 @@ function viewCamera(
             [(fx - lx) / Math.SQRT2, (fz - lz) / Math.SQRT2],
           ];
   const shell = world.stage.room.shell;
-  const [direction, distance] = candidates
-    .map((d): [[number, number], number] => [d, roomToWall(shell, focus, d)])
-    .reduce((best, next) => (next[1] > best[1] + 1e-6 ? next : best));
+  const legs: Vec3 = [
+    dest.sitPoint[0] + fx * (dest.frontEdge + SIGHT_LEGS_AHEAD),
+    dest.footFloorY + SIGHT_LEGS_HEIGHT,
+    dest.sitPoint[2] + fz * (dest.frontEdge + SIGHT_LEGS_AHEAD),
+  ];
+  const sides = candidates.map((d) => {
+    const distance = roomToWall(shell, focus, d);
+    const from: Vec3 = [
+      focus[0] + d[0] * distance,
+      focus[1] + CAMERA_RISE,
+      focus[2] + d[1] * distance,
+    ];
+    return { direction: d, distance, clear: !sightBlocked(world, from, legs) };
+  });
+  const { direction, distance } = sides.reduce((best, next) =>
+    next.clear !== best.clear
+      ? next.clear
+        ? next
+        : best
+      : next.distance > best.distance + 1e-6
+        ? next
+        : best,
+  );
   const halfFov = (room.fov * Math.PI) / 360;
   const fov = Math.min(
     MAX_VIEW_FOV,
@@ -120,7 +165,7 @@ function viewCamera(
   return {
     position: [
       focus[0] + direction[0] * distance,
-      focus[1] + 0.35,
+      focus[1] + CAMERA_RISE,
       focus[2] + direction[1] * distance,
     ],
     target: [focus[0], focus[1] + 0.1, focus[2]],
@@ -170,11 +215,7 @@ export async function runTrial(
   const dest = destinationFor(plan, spec.seatObjectId);
   const { rig } = world;
   const sitStartS = planned.request.phases?.[0]?.startS ?? 0;
-  const prompted = trial.prompt ? withSitPrompt(planned.request, trial.prompt) : planned.request;
-  const baseRequest =
-    trial.jointTargets === false
-      ? { ...prompted, targets: (prompted.targets ?? []).filter((t) => t.joint === undefined) }
-      : prompted;
+  const baseRequest = trial.prompt ? withSitPrompt(planned.request, trial.prompt) : planned.request;
   const measurer = new FrameMeasurer(
     rig,
     dest,
@@ -212,6 +253,7 @@ export async function runTrial(
     sitStartS,
     seed: trial.seed,
     colliders: world.stage.collision,
+    limits: world.limits,
     measure: () => measurer.measure(),
     generate: async (request, seed) => {
       const stream = await ask(request, seed);
@@ -276,6 +318,11 @@ export async function runTrial(
       }
       world.controller.step(STEP_S);
     }
+    // The app learns the pose a sit ends in as the clip of its last chunk loads; here that is as the descent starts.
+    const lastPose = motion.poses[motionFrames - 1];
+    if (corrector.appPipeline && i === sitStartFrame && lastPose) {
+      ctx.timed(() => env.setSeatEndPose(spec.seatObjectId, lastPose));
+    }
     const began = performance.now();
     corrector.frame(i, i * STEP_S);
     if (corrector.appPipeline) world.controller.solveContact(STEP_S);
@@ -335,8 +382,9 @@ export async function runTrial(
     computeMs,
   });
   const notes: string[] = [];
-  if (corrector.appPipeline) notes.push('app pipeline: seat fit, contact solver and joint limits');
-  else notes.push('joint limits applied after the method, as the app does');
+  if (corrector.appPipeline) {
+    notes.push('app pipeline: seat pose solve, contact solver and joint limits');
+  } else notes.push('joint limits applied after the method, as the app does');
   if (corrector.report?.infeasible === true) {
     notes.push(`infeasible: ${JSON.stringify(corrector.report)}`);
   }
@@ -345,7 +393,6 @@ export async function runTrial(
     params,
     seed: trial.seed,
     prompt: trial.prompt ?? null,
-    jointTargets: trial.jointTargets !== false,
     start,
     label: planned.label,
     metrics,
@@ -355,7 +402,7 @@ export async function runTrial(
     modelCalls,
     modelMs,
     notes,
-    methodReport: corrector.report ?? null,
+    methodReport: corrector.report ?? (corrector.appPipeline ? env.seatPoseSnapshot() : null),
     limitClamps,
     poses: { raw, final, rootShift },
     captures: { final: finalShots, sit: sitShots },

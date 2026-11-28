@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import type { Vec3 } from './pose-math.js';
 import type { PenetrationHit } from './room-physics.js';
 import { BUTTOCKS_BELOW_HIPS } from './seat-fit.js';
 import {
@@ -392,6 +393,17 @@ export class ContactBody {
         radius: segment.radius * this.factor,
       };
     });
+  }
+
+  /**
+   * Gives up the body shift without moving the root and returns it (world metres). For a pose that takes over
+   * placing the body (the seat pose solve): it keeps the shift as part of where the avatar stands and gives it back
+   * when it lets go.
+   */
+  handOverShift(): Vec3 {
+    const shift: Vec3 = [this.shift.x.value, this.shift.y.value, this.shift.z.value];
+    this.resetLift();
+    return shift;
   }
 
   /** Forgets the whole body shift without moving the root, for when the root has been put somewhere else. */

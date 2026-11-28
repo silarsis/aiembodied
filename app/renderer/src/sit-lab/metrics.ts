@@ -2,15 +2,9 @@
  * Trial metrics, from the per-frame measurements and the raw and final poses. Pure: nothing here touches a
  * renderer, so every number can be checked on synthetic data.
  */
-import type { FrameMeasure } from './measure.js';
-import {
-  quatAngleDeg,
-  quatAngleIgnoringYawDeg,
-  swingTwist,
-  type Quat,
-  type Vec3,
-} from './pose-math.js';
-import type { Pose } from './types.js';
+import { HINGES, hingeExcess, type HingeComponent } from '../rooms/hinge-limits.js';
+import type { FrameMeasure } from '../rooms/seat-measure.js';
+import { quatAngleDeg, quatAngleIgnoringYawDeg, type Pose, type Vec3 } from '../rooms/pose-math.js';
 
 /**
  * How much each joint's change from the motion model's own rotation counts towards "shape change". The torso and
@@ -42,19 +36,6 @@ const SHAPE_WEIGHTS: Readonly<Record<string, number>> = {
   rightToes: 0.25,
 };
 
-/**
- * The tight limits of the lab (not the app's joint limits): an elbow or knee is a hinge, so its swing sideways
- * from the bending plane stays within 15 degrees and its twist within 30. Value: [twist axis (0 = X, 1 = Y), name].
- */
-const HINGE_SIDEWAYS_LIMIT_DEG = 15;
-const HINGE_TWIST_LIMIT_DEG = 30;
-const HINGES: ReadonlyArray<readonly [string, 0 | 1]> = [
-  ['leftLowerLeg', 1],
-  ['rightLowerLeg', 1],
-  ['leftLowerArm', 0],
-  ['rightLowerArm', 0],
-];
-
 /** The pass criteria of a trial (metres unless noted). */
 const PASS_LIMITS = {
   furnitureEnd: 0.01,
@@ -68,8 +49,6 @@ const PASS_LIMITS = {
 const STILL_DEG = 0.5;
 /** A foot is planted while its sole is within this height of the floor (metres). */
 const PLANTED_SOLE = 0.03;
-
-type HingeComponent = 'twist' | 'sideways';
 
 interface HingeBreak {
   joint: string;
@@ -194,26 +173,6 @@ function shapeChange(
     frames += 1;
   }
   return { mean: frames > 0 ? total / frames : 0, max };
-}
-
-/** How far past the tight limits a hinge joint's rotation is, in degrees (negative inside them), and which part is worse. */
-function hingeExcess(q: Quat, twistAxis: 0 | 1): { excess: number; component: HingeComponent } {
-  const { twistDeg, swing } = swingTwist(q, twistAxis);
-  const sideways = (Math.abs(swing[2]) * 180) / Math.PI - HINGE_SIDEWAYS_LIMIT_DEG;
-  const twist = Math.abs(twistDeg) - HINGE_TWIST_LIMIT_DEG;
-  return sideways > twist
-    ? { excess: sideways, component: 'sideways' }
-    : { excess: twist, component: 'twist' };
-}
-
-/** The worst excess over the tight limits among the elbows and knees of one pose (0 when all are inside). */
-export function hingeExcessDeg(pose: Pose): number {
-  let worst = 0;
-  for (const [name, twistAxis] of HINGES) {
-    const q = pose.bones[name];
-    if (q) worst = Math.max(worst, hingeExcess(q, twistAxis).excess);
-  }
-  return worst;
 }
 
 /** The worst excess of each hinge joint over the frames from `from`, joints that broke only, worst first. */

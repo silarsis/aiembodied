@@ -4,7 +4,7 @@
  */
 import type { AvatarMotionEndPose, AvatarRestSkeleton } from '../avatar/types.js';
 import type { StreamRequestPlan } from '../rooms/scene-actions.js';
-import type { Quat, Vec3 } from './pose-math.js';
+import type { Quat, Vec3 } from '../rooms/pose-math.js';
 import { FPS } from './types.js';
 
 /** The part of the service's VRMA JSON the lab reads (services/motion/API.md). */

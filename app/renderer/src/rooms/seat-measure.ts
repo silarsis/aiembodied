@@ -3,11 +3,11 @@
  * seat, the soles' height and where the feet are. Penetration uses the contact solver's own body capsules.
  */
 import RAPIER from '@dimforge/rapier3d-compat';
-import type { PenetrationHit } from '../rooms/room-physics.js';
-import type { RestLegLengths } from '../rooms/scene-actions.js';
-import { seatedContactY } from '../rooms/seat-fit.js';
-import { alongSeat, horizontalDistance, type Destination } from './destination.js';
-import type { LabRig } from './lab-rig.js';
+import type { PoseRig } from './pose-rig.js';
+import type { PenetrationHit } from './room-physics.js';
+import type { RestLegLengths } from './scene-actions.js';
+import { alongSeat, horizontalDistance, type Destination } from './seat-destination.js';
+import { seatedContactY } from './seat-fit.js';
 import {
   normalizeVec,
   segmentDistance,
@@ -53,6 +53,11 @@ export interface FrameMeasure {
   ankleAlong: [number, number];
   /** Ankle bones in the world: [left, right]. */
   feet: [Vec3, Vec3];
+  /**
+   * How far in front of the seat's front edge the lowest shin capsule of each leg is, beyond its own radius: negative
+   * when a calf below the seat top is pressed into the seat base. Only parts below the seat top count; 1 when none are.
+   */
+  calfClearance: number;
 }
 
 const shapes = new Map<string, RAPIER.Capsule>();
@@ -107,6 +112,9 @@ export function furnitureDepth(colliders: Colliders, capsule: Capsule, seatId: s
   return hit.depth;
 }
 
+/** Shin capsule points this far (metres, times the avatar's size) below the seat top count as hanging below the seat. */
+const BELOW_SEAT = 0.02;
+
 const ARM_PARTS = ['UpperArm', 'Forearm', 'Hand'];
 const LEG_PARTS = ['Thigh', 'Shin', 'Foot'];
 
@@ -119,8 +127,7 @@ function selfPairs(names: readonly string[]): Array<[string, string]> {
   };
   for (const side of ['left', 'right']) {
     for (const arm of ARM_PARTS) {
-      // The upper arm hangs from the shoulder beside the chest; only the parts beyond it can sink into it.
-      if (arm !== 'UpperArm') add(`${side}${arm}`, 'chest');
+      add(`${side}${arm}`, 'chest');
       add(`${side}${arm}`, 'pelvis');
       for (const legSide of ['left', 'right']) {
         for (const leg of LEG_PARTS) add(`${side}${arm}`, `${legSide}${leg}`);
@@ -204,7 +211,7 @@ export interface MeasureWorld {
 
 export class FrameMeasurer {
   constructor(
-    private readonly rig: LabRig,
+    private readonly rig: PoseRig,
     private readonly dest: Destination,
     private readonly world: MeasureWorld,
     private readonly legs: RestLegLengths | null,
@@ -235,6 +242,18 @@ export class FrameMeasurer {
     const selfPen = this.selfPenetration(capsules);
     const leftAnkle = rig.world('leftFoot');
     const rightAnkle = rig.world('rightFoot');
+    let calfClearance = 1;
+    for (const capsule of capsules) {
+      if (!/Shin$/.test(capsule.name)) continue;
+      const middle = vecScale(vecAdd(capsule.p0, capsule.p1), 0.5);
+      for (const point of [middle, capsule.p1]) {
+        if (point[1] > dest.surfaceY - BELOW_SEAT * dest.bodyFactor) continue;
+        calfClearance = Math.min(
+          calfClearance,
+          alongSeat(dest, point) - dest.frontEdge - capsule.radius,
+        );
+      }
+    }
     return {
       furniturePen,
       selfPen: selfPen.depth,
@@ -248,6 +267,7 @@ export class FrameMeasurer {
       ],
       ankleAlong: [alongSeat(dest, leftAnkle), alongSeat(dest, rightAnkle)],
       feet: [leftAnkle, rightAnkle],
+      calfClearance,
     };
   }
 }

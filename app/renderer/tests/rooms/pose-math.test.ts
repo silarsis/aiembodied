@@ -6,8 +6,8 @@ import {
   segmentDistance,
   smoothstep,
   swingTwist,
-} from '../../src/sit-lab/pose-math.js';
-import { axisAngle } from './helpers.js';
+} from '../../src/rooms/pose-math.js';
+import { axisAngle } from './seat-fixtures.js';
 
 describe('pose maths', () => {
   it('measures the angle between rotations the short way round', () => {

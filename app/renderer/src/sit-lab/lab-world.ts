@@ -7,9 +7,10 @@ import { RoomSceneController } from '../rooms/room-scene-controller.js';
 import type { RoomStage } from '../rooms/room-stage.js';
 import type { PlanWorld } from '../rooms/scene-actions.js';
 import { initPhysics } from '../rooms/room-physics.js';
-import { LabRig } from './lab-rig.js';
-import { restSelfOverlaps, type RestOverlaps } from './measure.js';
-import { STEP_S, type LabSpec, type Pose, type StartSpec } from './types.js';
+import { PoseRig } from '../rooms/pose-rig.js';
+import { restSelfOverlaps, type RestOverlaps } from '../rooms/seat-measure.js';
+import type { Pose } from '../rooms/pose-math.js';
+import { STEP_S, type LabSpec, type StartSpec } from './types.js';
 
 const CANVAS_WIDTH = 960;
 const CANVAS_HEIGHT = 720;
@@ -27,7 +28,7 @@ export class LabWorld {
     readonly scene: THREE.Scene,
     readonly camera: THREE.PerspectiveCamera,
     readonly vrm: VRM,
-    readonly rig: LabRig,
+    readonly rig: PoseRig,
     readonly limits: JointLimits,
     readonly restSkeleton: AvatarRestSkeleton,
     /** The avatar's pose as loaded (its relaxed neutral pose), which every trial starts from. */
@@ -75,7 +76,12 @@ export class LabWorld {
       parent: scene,
       onAttached: ({ vrm, restSkeleton }) => {
         attached.rest = restSkeleton;
-        controller.attachAvatar(vrm.scene, vrm.humanoid, restSkeleton?.hips[1]);
+        controller.attachAvatar(
+          vrm.scene,
+          vrm.humanoid,
+          restSkeleton?.hips[1],
+          vrm.meta?.metaVersion === '0',
+        );
       },
     });
     const vrm = actor.getVrm();
@@ -84,7 +90,7 @@ export class LabWorld {
     if (!rest)
       throw new Error('The avatar has no measurable rest skeleton (it needs an upper chest).');
     const restHipsHeight = rest.hips[1];
-    const rig = new LabRig({ scene: vrm.scene, humanoid: vrm.humanoid, restHipsHeight });
+    const rig = new PoseRig({ scene: vrm.scene, humanoid: vrm.humanoid, restHipsHeight });
     const limits = new JointLimits(vrm.humanoid, vrm.meta?.metaVersion === '0');
     return new LabWorld(
       controller,

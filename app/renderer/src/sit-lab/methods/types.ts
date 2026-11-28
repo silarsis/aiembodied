@@ -1,9 +1,10 @@
 import type { StreamRequestPlan, RestLegLengths } from '../../rooms/scene-actions.js';
-import type { Destination } from '../destination.js';
-import type { LabRig } from '../lab-rig.js';
-import type { Colliders, FrameMeasure } from '../measure.js';
+import type { Destination } from '../../rooms/seat-destination.js';
+import type { PoseRig } from '../../rooms/pose-rig.js';
+import type { Colliders, FrameMeasure } from '../../rooms/seat-measure.js';
 import type { MotionStream, MotionTracks } from '../motion-source.js';
-import type { Params, ParamValue, Pose } from '../types.js';
+import type { Params, ParamValue } from '../types.js';
+import type { Pose } from '../../rooms/pose-math.js';
 import type { MotionFrame } from '../../rooms/scene-frames.js';
 
 /** One tunable value of a method: its default and the range it may be set within. */
@@ -44,7 +45,7 @@ export interface Corrector {
 }
 
 export interface MethodContext {
-  rig: LabRig;
+  rig: PoseRig;
   dest: Destination;
   legs: RestLegLengths | null;
   /** Half the distance between the hip joints, metres in the world. */
@@ -57,6 +58,8 @@ export interface MethodContext {
   seed: number;
   /** The room's colliders; null when its physics did not start. */
   colliders: Colliders | null;
+  /** The app's joint limits for this avatar. */
+  limits: { apply(): void };
   /** Measures the avatar as it stands in the rig now (the caller sets the pose and the root first). */
   measure(): FrameMeasure;
   /** Asks the motion model; every call is counted as a model call. */
