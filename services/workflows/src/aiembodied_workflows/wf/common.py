@@ -23,7 +23,10 @@ ONE_TRY = RetryPolicy(maximum_attempts=1)
 def wlog(msg: str, level: str = "info") -> None:
     """One readable line, with the workflow id as the column. Replay-safe: workflow.logger skips replays."""
     workflow.logger.workflow_info_on_message = False
-    getattr(workflow.logger, level)(msg, extra={"wfid": workflow.info().workflow_id})
+    getattr(workflow.logger, level)(
+        msg,
+        extra={"wfid": workflow.info().workflow_id, "diagnostic_message": "Workflow step"},
+    )
 
 
 def ts() -> float:

@@ -124,6 +124,7 @@ import { TypedMessage } from './satellite/typed-message.js';
 import { DeviceDots } from './satellite/device-dots.js';
 import { useDeviceGate } from './satellite/use-device-gate.js';
 import type { TurnTiming } from './realtime/local-voice-client.js';
+import { ActivityDiagnosticsPanel } from './diagnostics/activity-diagnostics-panel.js';
 import { DEFAULT_DESKTOP_ROOM } from '../../main/src/shared/places/default-room.js';
 import { estimateSpeechMs, stagePresence } from './places/stage-presence.js';
 import { ElsewhereChip } from './places/elsewhere-chip.js';
@@ -336,38 +337,8 @@ function logRendererBridge(
   meta?: Record<string, unknown>,
 ) {
   const prefix = `[renderer bridge] ${message}`;
-  if (level === 'debug') {
-    if (meta) {
-      console.debug(prefix, meta);
-    } else {
-      console.debug(prefix);
-    }
-    return;
-  }
-
-  if (level === 'info') {
-    if (meta) {
-      console.info(prefix, meta);
-    } else {
-      console.info(prefix);
-    }
-    return;
-  }
-
-  if (level === 'warn') {
-    if (meta) {
-      console.warn(prefix, meta);
-    } else {
-      console.warn(prefix);
-    }
-    return;
-  }
-
-  if (meta) {
-    console.error(prefix, meta);
-  } else {
-    console.error(prefix);
-  }
+  if (meta) console[level](prefix, meta);
+  else console[level](prefix);
 }
 
 function collectBridgeDiagnostics(
@@ -4492,6 +4463,7 @@ export default function App() {
               <DoNotDisturbToggle api={activeBridge?.presence} />
               <HearChatterToggle api={activeBridge?.floor} />
               <GpuMemoryPanel api={activeBridge?.gpuMemory} active={panel === 'status'} />
+              <ActivityDiagnosticsPanel bridge={activeBridge} active={panel === 'status'} />
             </PanelDialog>
           )}
 

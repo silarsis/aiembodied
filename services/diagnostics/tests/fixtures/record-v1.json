@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "87946606-2ceb-4481-ac82-9dd84bf681c3:12",
+  "sourceSequence": 12,
+  "processInstanceId": "87946606-2ceb-4481-ac82-9dd84bf681c3",
+  "service": "speech",
+  "component": "http",
+  "occurredAt": 1732780800023,
+  "kind": "span",
+  "eventName": "http.request",
+  "level": "info",
+  "classification": "metadata",
+  "message": "http.request",
+  "traceId": "e8ab9dd1c7ad456da38f13c7429e8fa3",
+  "spanId": "b3f4c66e31e2e823",
+  "parentSpanId": "059c9add332cecff",
+  "avatarId": "echo",
+  "activityId": "turn:60",
+  "durationMs": 25,
+  "outcome": "succeeded",
+  "attributes": { "http.method": "POST", "http.route": "/v1/speech/tts", "http.status": 200 }
+}

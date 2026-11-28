@@ -6,6 +6,8 @@ import argparse
 import logging
 import os
 
+from aiembodied_diagnostics import configure_diagnostics, instrument_http
+
 from .backends import BackendOptions, make_backend
 
 
@@ -42,6 +44,7 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
 
     logging.basicConfig(level=a.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    configure_diagnostics("motion", "motion_service")
     options = BackendOptions(
         model=a.model,
         device=a.device,
@@ -57,7 +60,10 @@ def main(argv=None) -> None:
     from .app import create_app
 
     uvicorn.run(
-        create_app(backend, keep_warm_seconds=a.keep_warm), host=a.host, port=a.port, log_level=a.log_level.lower()
+        instrument_http(create_app(backend, keep_warm_seconds=a.keep_warm), "motion"),
+        host=a.host,
+        port=a.port,
+        log_level=a.log_level.lower(),
     )
 
 

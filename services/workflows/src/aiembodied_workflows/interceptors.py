@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import time
+from asyncio import CancelledError
 from typing import Any
 
+from aiembodied_diagnostics import bind_context, observe_span
 from temporalio import activity
 from temporalio.worker import ActivityInboundInterceptor, ExecuteActivityInput, Interceptor
 
@@ -27,10 +29,44 @@ def describe_call(name: str, args: tuple | list) -> str:
 class _Inbound(ActivityInboundInterceptor):
     async def execute_activity(self, input: ExecuteActivityInput) -> Any:
         info = activity.info()
+        first = input.args[0] if input.args else None
+        labels: dict[str, object] = {
+            "activityId": f"temporal:{info.workflow_run_id}:{info.activity_id}",
+            "workflowId": info.workflow_id,
+            "workflowRunId": info.workflow_run_id,
+            "workflowActivityId": info.activity_id,
+        }
+        if isinstance(first, dict):
+            labels["avatarId"] = first.get("avatarId")
+        # The inbound activity seam runs only when Temporal executes an attempt, outside workflow replay.
+        with (
+            bind_context(labels=labels),
+            observe_span("workflows", f"temporal.activity.{info.activity_type}", component="workflow-activity") as span,
+        ):
+            span.set_attribute("temporal.activity", info.activity_type)
+            span.set_attribute("workflowAttempt", info.attempt)
+            try:
+                return await self._execute_logged(input)
+            except BaseException as error:
+                error_type = getattr(error, "type", None)
+                if isinstance(error, CancelledError):
+                    span.set_attribute("outcome", "cancelled")
+                elif error_type == "AppOffline":
+                    span.set_attribute("outcome", "timeout")
+                elif error_type == "ActFailed" and getattr(error, "details", ())[:1] == ("busy",):
+                    span.set_attribute("outcome", "busy")
+                raise
+
+    async def _execute_logged(self, input: ExecuteActivityInput) -> Any:
+        info = activity.info()
         what = describe_call(info.activity_type, input.args)
         who = info.workflow_id or "activity"
         attempt = f" (attempt {info.attempt})" if info.attempt > 1 else ""
-        log.info("start %s%s", what, attempt, extra={"wfid": who})
+        extra = {
+            "wfid": who,
+            "diagnostic_fields": {"workflowAttempt": info.attempt},
+        }
+        log.info("start %s%s", what, attempt, extra={**extra, "diagnostic_message": f"{info.activity_type} started"})
         t0 = time.monotonic()
         try:
             out = await super().execute_activity(input)
@@ -46,10 +82,15 @@ class _Inbound(ActivityInboundInterceptor):
                 f"/{cause}" if cause else "",
                 exc,
                 ms,
-                extra={"wfid": who},
+                extra={**extra, "diagnostic_message": f"{info.activity_type} failed ({kind})"},
             )
             raise
-        log.info("done  %s -> ok (%.0f ms)", what, (time.monotonic() - t0) * 1000, extra={"wfid": who})
+        log.info(
+            "done  %s -> ok (%.0f ms)",
+            what,
+            (time.monotonic() - t0) * 1000,
+            extra={**extra, "diagnostic_message": f"{info.activity_type} completed"},
+        )
         return out
 
 

@@ -49,5 +49,6 @@ if (-not (Get-Command ($piCommand -split ' ')[0] -ErrorAction SilentlyContinue))
 
 Write-Host "Starting coding runner on http://${HostName}:$Port (python: $python)"
 $ErrorActionPreference = 'Continue'
+& (Join-Path (Split-Path -Parent $root) "diagnostics\scripts\install.ps1") -Python $python
 & $python -m coder --host $HostName --port $Port
 exit $LASTEXITCODE

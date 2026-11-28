@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import logging
 
+from aiembodied_diagnostics import configure_diagnostics, instrument_http
+
 from .config import Config
 
 
@@ -17,6 +19,7 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
     cfg.host, cfg.port = a.host, a.port
     logging.basicConfig(level=a.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    configure_diagnostics("coder", "coder")
 
     import uvicorn
 
@@ -26,7 +29,7 @@ def main(argv=None) -> None:
         logging.getLogger("coder").warning(
             "Listening on %s: anyone who can reach this port can run code on this machine.", cfg.host
         )
-    uvicorn.run(create_app(cfg), host=cfg.host, port=cfg.port, log_level=a.log_level.lower())
+    uvicorn.run(instrument_http(create_app(cfg), "coder"), host=cfg.host, port=cfg.port, log_level=a.log_level.lower())
 
 
 if __name__ == "__main__":

@@ -6,6 +6,8 @@ import argparse
 import logging
 import os
 
+from aiembodied_diagnostics import configure_diagnostics, instrument_http
+
 DEFAULT_DATABASE_URL = "postgresql://memory@127.0.0.1:5433/memory"
 
 
@@ -112,6 +114,7 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
 
     logging.basicConfig(level=a.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    configure_diagnostics("memory", "memory_engine")
     # Keep the password out of the logs.
     logging.getLogger("psycopg.pool").setLevel(logging.WARNING)
 
@@ -188,7 +191,12 @@ def main(argv=None) -> None:
         settings_file=settings_file,
         home_configs=home_configs,
     )
-    uvicorn.run(create_app(engine, api_token=api_token), host=a.host, port=a.port, log_level=a.log_level.lower())
+    uvicorn.run(
+        instrument_http(create_app(engine, api_token=api_token), "memory"),
+        host=a.host,
+        port=a.port,
+        log_level=a.log_level.lower(),
+    )
 
 
 if __name__ == "__main__":

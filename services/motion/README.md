@@ -41,12 +41,12 @@ git clone https://github.com/nv-tlabs/kimodo.git ..\..\..\kimodo
 uv venv --python $py .venv-ardy
 'numpy>=2' | Set-Content -Encoding ascii ardy-overrides.txt
 uv pip install --python .venv-ardy\Scripts\python.exe @rocm --override ardy-overrides.txt `
-  "torch[device-gfx1151]==2.12.0+rocm7.14.0" -e ..\..\..\ardy -e ".[test]"
+  "torch[device-gfx1151]==2.12.0+rocm7.14.0" -e ..\..\..\ardy -e ..\diagnostics -e ".[test]"
 
 # Kimodo venv (optional)
 uv venv --python $py .venv-kimodo
 uv pip install --python .venv-kimodo\Scripts\python.exe @rocm `
-  "torch[device-gfx1151]==2.12.0+rocm7.14.0" -e "..\..\..\kimodo[soma]" -e ".[test]"
+  "torch[device-gfx1151]==2.12.0+rocm7.14.0" -e "..\..\..\kimodo[soma]" -e ..\diagnostics -e ".[test]"
 ```
 
 Model weights download into the Hugging Face cache automatically on first start. They are not
