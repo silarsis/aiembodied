@@ -1,6 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ZodError } from 'zod';
 import type { SecretStore } from '../config/secret-store.js';
+import { scrubText } from './diagnostic-record.js';
 import type {
   DiagnosticFilter,
   DiagnosticFrame,
@@ -208,11 +210,16 @@ export class ObserverAccess {
         reply(404, { error: 'not-found' });
       }
     } catch (error) {
-      const status = error instanceof ObserverScopeError ? 403 : 400;
-      reply(status, {
-        error: status === 403 ? 'scope' : 'bad-request',
-        message: error instanceof Error ? error.message : String(error),
-      });
+      // Only the observer's own mistakes are described; internal failures stay on this PC.
+      if (error instanceof ObserverScopeError)
+        reply(403, { error: 'scope', message: error.message });
+      else if (error instanceof ObserverRequestError || error instanceof ZodError)
+        reply(400, { error: 'bad-request', message: error.message });
+      else {
+        const message = error instanceof Error ? error.message : String(error);
+        process.stderr.write(`Diagnostics observer request failed: ${scrubText(message, 1024)}\n`);
+        reply(503, { error: 'unavailable', message: 'Diagnostics could not answer this request.' });
+      }
     }
     return true;
   }
@@ -286,7 +293,7 @@ function scopedFilter(url: URL, scope: ObserverScope): DiagnosticFilter {
     throw new ObserverScopeError('Requested component is outside this observer credential.');
   const classification = url.searchParams.get('classification');
   if (classification !== null && classification !== 'metadata' && classification !== 'detail')
-    throw new Error('Unsupported classification filter.');
+    throw new ObserverRequestError('Unsupported classification filter.');
   if (classification === 'detail' && !scope.detail)
     throw new ObserverScopeError('This credential is limited to metadata.');
   const detail = scope.detail && classification === 'detail';
@@ -314,13 +321,13 @@ function scopedFilter(url: URL, scope: ObserverScope): DiagnosticFilter {
   ]);
   const problems = url.searchParams.get('problems');
   if (problems !== null && problems !== 'true' && problems !== 'false')
-    throw new Error('Invalid problems filter.');
+    throw new ObserverRequestError('Invalid problems filter.');
   const requestedLimit = url.searchParams.get('limit');
   if (
     requestedLimit !== null &&
     (!Number.isInteger(Number(requestedLimit)) || Number(requestedLimit) < 1)
   )
-    throw new Error('Invalid page limit.');
+    throw new ObserverRequestError('Invalid page limit.');
   return {
     ...(scope.avatarId || avatarId ? { avatarId: scope.avatarId ?? avatarId ?? undefined } : {}),
     ...(scope.sourceId || sourceId ? { sourceId: scope.sourceId ?? sourceId ?? undefined } : {}),
@@ -388,7 +395,7 @@ function numberParam(url: URL, name: string): number | undefined {
   const raw = url.searchParams.get(name);
   if (raw === null) return undefined;
   const value = Number(raw);
-  if (!Number.isFinite(value)) throw new Error(`Invalid ${name} filter.`);
+  if (!Number.isFinite(value)) throw new ObserverRequestError(`Invalid ${name} filter.`);
   return value;
 }
 
@@ -398,7 +405,7 @@ function strictOneOf<const T extends readonly string[]>(
 ): T[number] | undefined {
   if (value === null) return undefined;
   const found = allowed.find((item) => item === value);
-  if (!found) throw new Error(`Unsupported filter value: ${value}`);
+  if (!found) throw new ObserverRequestError(`Unsupported filter value: ${value}`);
   return found;
 }
 
@@ -424,3 +431,4 @@ function boundedInt(value: string | null, fallback: number, max: number): number
 }
 
 class ObserverScopeError extends Error {}
+class ObserverRequestError extends Error {}

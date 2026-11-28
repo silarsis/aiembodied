@@ -51,19 +51,7 @@ const createAppDiagnosticsMock = vi.fn(() => ({
 vi.mock('../src/logging/app-diagnostics.js', () => ({
   createAppDiagnostics: createAppDiagnosticsMock,
 }));
-
-// The diagnostics store runs a SQLite worker; bootstrap only needs its lifecycle calls.
-vi.mock('../src/diagnostics/runtime.js', () => ({
-  DiagnosticsRuntime: class {
-    service = {};
-    observers = {};
-    initialize = vi.fn(async () => undefined);
-    observeSwitchboard = vi.fn();
-    observe = vi.fn(async () => false);
-    close = vi.fn(async () => undefined);
-  },
-}));
-
+vi.mock('../src/diagnostics/runtime.js', () => import('./helpers/diagnostics-runtime-stub.js'));
 const loadMock = vi.fn();
 const getConfigMock = vi.fn();
 const getRendererConfigMock = vi.fn();
