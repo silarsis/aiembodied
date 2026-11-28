@@ -70,7 +70,7 @@ node run.mjs --plan plans\full.json --room rooms\reading-room.json --avatar <vrm
 
 It runs one trial at a time and can be stopped and started again: finished trials are skipped. A trial that errors writes `<trial>.error.txt` and the run goes on; after 3 errors in a row it stops (rule 5). Use `--only <method name>` to run one method.
 
-Starts (in the plan): `front` (2 m in front of the seat), `left` (to its left), `behind` (behind it, so it must walk round).
+Starts (in the plan), 2 m from the seat and inside the room: the armchair (`full.json`) sits in a corner, so its starts are `front`, `frontLeft` and `frontRight` (45 degrees either side); the sofa (`sofa.json`) has its back to a wall, so its starts are `front`, `left` and `right`. A start outside the room is an error for that trial.
 
 ## 6. Judge with the vision model
 

@@ -10,12 +10,12 @@
       "bearingDeg": 90,
       "distance": 2.0
     },
-    "behind": {
-      "bearingDeg": 180,
+    "right": {
+      "bearingDeg": -90,
       "distance": 2.0
     }
   },
-  "startNames": ["front", "left", "behind"],
+  "startNames": ["front", "left", "right"],
   "seeds": [1, 2, 3],
   "methods": [
     {

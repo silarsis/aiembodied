@@ -6,16 +6,16 @@
       "bearingDeg": 0,
       "distance": 2.0
     },
-    "left": {
-      "bearingDeg": 90,
+    "frontLeft": {
+      "bearingDeg": 45,
       "distance": 2.0
     },
-    "behind": {
-      "bearingDeg": 180,
+    "frontRight": {
+      "bearingDeg": -45,
       "distance": 2.0
     }
   },
-  "startNames": ["front", "left", "behind"],
+  "startNames": ["front", "frontLeft", "frontRight"],
   "seeds": [1, 2, 3, 4, 5],
   "methods": [
     {
