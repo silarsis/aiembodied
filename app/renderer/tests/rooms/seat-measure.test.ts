@@ -66,14 +66,18 @@ describe('self penetration', () => {
 });
 
 describe('arms against the torso', () => {
-  it('counts an upper arm pressed into the chest, beyond the overlap it has at rest', () => {
+  it('lets an upper arm hang against the chest but counts a forearm across it', () => {
     const chest = capsule('chest', [0, 1.2, 0], [0, 1.4, 0], 0.13);
-    const arm = (x: number) => capsule('leftUpperArm', [x, 1.3, 0], [x, 1.3, 0.2], 0.045);
-    const measurer = measurerWithRest([chest, arm(0.2)]);
-    expect(measurer.selfPenetration([chest, arm(0.2)])).toEqual({ depth: 0, pair: null });
-    const pressed = measurer.selfPenetration([chest, arm(0.12)]);
-    expect(pressed.pair).toBe('leftUpperArm/chest');
-    expect(pressed.depth).toBeCloseTo(0.055, 5);
+    const upper = capsule('leftUpperArm', [0.12, 1.4, 0], [0.12, 1.15, 0], 0.045);
+    const forearm = (x: number) => capsule('leftForearm', [x, 1.3, 0], [x, 1.3, 0.2], 0.04);
+    const measurer = measurerWithRest([chest, upper, forearm(0.3)]);
+    expect(measurer.selfPenetration([chest, upper, forearm(0.3)])).toEqual({
+      depth: 0,
+      pair: null,
+    });
+    const across = measurer.selfPenetration([chest, upper, forearm(0.1)]);
+    expect(across.pair).toBe('leftForearm/chest');
+    expect(across.depth).toBeCloseTo(0.07, 5);
   });
 });
 

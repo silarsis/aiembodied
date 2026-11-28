@@ -127,7 +127,9 @@ function selfPairs(names: readonly string[]): Array<[string, string]> {
   };
   for (const side of ['left', 'right']) {
     for (const arm of ARM_PARTS) {
-      add(`${side}${arm}`, 'chest');
+      // The upper arm hangs from the shoulder beside the chest, and the rest pose (arms out) gives no overlap to
+      // measure from, so only the parts beyond the elbow count against the chest.
+      if (arm !== 'UpperArm') add(`${side}${arm}`, 'chest');
       add(`${side}${arm}`, 'pelvis');
       for (const legSide of ['left', 'right']) {
         for (const leg of LEG_PARTS) add(`${side}${arm}`, `${legSide}${leg}`);
