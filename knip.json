@@ -12,6 +12,7 @@
         "src/preload.ts!",
         "src/wake-word/wake-word-worker.ts!",
         "src/avatar/generation/retexture-worker.ts!",
+        "src/diagnostics/diagnostic-store-worker.ts!",
         "scripts/*.mjs!",
         "debug-avatar*.mjs!",
         "tests/**/*.ts"

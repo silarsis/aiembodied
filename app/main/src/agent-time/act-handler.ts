@@ -9,6 +9,7 @@
  */
 import type { SwitchboardBus } from '../switchboard/bus.js';
 import type { SwitchboardEvent } from '../switchboard/types.js';
+import { withDiagnosticSpan, withExtractedTraceContext } from '../diagnostics/tracing.js';
 import { PursuitLlm, type LlmGate } from '../pursuits/pursuit-llm.js';
 import type { PursuitOffer } from '../shared/pursuits/types.js';
 import type { ChatClient } from '../local-voice/voice-engines.js';
@@ -202,9 +203,54 @@ export class AgentActHandler {
       deadline: Number.isNaN(deadline) ? null : deadline,
     };
     const startedAt = now();
+    // Workflows send their trace and Temporal identity in `traceContext` (services/workflows acts.py).
+    const traceContext = asRecord(payload.traceContext);
+    const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+    const activityId = text(traceContext.activityId) ?? txnId;
+    const workflow = {
+      workflowId: text(payload.workflowId),
+      workflowRunId: text(traceContext.workflowRunId),
+      workflowActivityId: text(traceContext.workflowActivityId),
+      workflowAttempt:
+        typeof traceContext.workflowAttempt === 'number' ? traceContext.workflowAttempt : undefined,
+    };
+    const observed = {
+      kind: 'activity',
+      activityId,
+      avatarId,
+      eventName: kind,
+      component: 'agent-time',
+      transactionId: txnId,
+      ...workflow,
+    };
+    logger?.info('Agent activity started', { ...observed, outcome: 'started' });
     let result: { ok: true; result: unknown } | { ok: false; error: string; code: ActCode };
     try {
-      result = { ok: true, result: await this.run(request) };
+      const value = await withExtractedTraceContext(
+        { traceparent: text(traceContext.traceparent), tracestate: text(traceContext.tracestate) },
+        () =>
+          withDiagnosticSpan(
+            'agent.act',
+            {
+              'service.name': 'agent-time',
+              'activity.id': activityId,
+              'avatar.id': avatarId,
+              'agent.act.kind': kind,
+              ...(workflow.workflowId ? { 'workflow.id': workflow.workflowId } : {}),
+            },
+            async (span) => {
+              try {
+                const output = await this.run(request);
+                span.setAttribute('outcome', 'succeeded');
+                return output;
+              } catch (error) {
+                span.setAttribute('outcome', error instanceof ActError ? error.code : 'failed');
+                throw error;
+              }
+            },
+          ),
+      );
+      result = { ok: true, result: value };
     } catch (error) {
       if (error instanceof ActError) result = { ok: false, error: error.message, code: error.code };
       else
@@ -214,10 +260,15 @@ export class AgentActHandler {
           code: 'failed',
         };
     }
-    logger?.info(
+    // Busy is an expected answer (the avatar is talking); any other failure belongs in Problems.
+    const outcome = result.ok ? 'succeeded' : result.code === 'busy' ? 'busy' : 'failed';
+    const log = outcome === 'failed' ? logger?.warn.bind(logger) : logger?.info.bind(logger);
+    log?.(
       `Agent act ${kind || '(none)'} for ${avatarId || '(none)'} -> ${result.ok ? 'ok' : 'failed'} (${now() - startedAt} ms)`,
       {
-        txn: txnId,
+        ...observed,
+        outcome,
+        durationMs: now() - startedAt,
         ...(result.ok ? {} : { code: result.code, error: clip(result.error, 200) }),
       },
     );

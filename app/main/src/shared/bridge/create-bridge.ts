@@ -105,6 +105,8 @@ import type { PursuitsBridge } from '../pursuits/types.js';
 import type { AgentsBridge, WorkflowsBridge } from '../agent-time/bridge-types.js';
 import type { RoomHubBridge, RoomHubStatus } from '../room-hub/bridge-types.js';
 import type { GpuMemoryBridge } from '../diagnostics/gpu-memory-types.js';
+import type { DiagnosticsBridge } from '../diagnostics/types.js';
+import type { ObserverBridge } from '../diagnostics/observer-types.js';
 import type {
   CodingBridge,
   CodingBusy,
@@ -249,6 +251,8 @@ export interface PreloadApi {
   mcp: MCPBridge;
   memoryEngine?: MemoryEngineBridge;
   gpuMemory?: GpuMemoryBridge;
+  diagnostics?: DiagnosticsBridge;
+  diagnosticObservers?: ObserverBridge;
   switchboard?: SwitchboardBridge;
   workflows?: WorkflowsBridge;
   agents?: AgentsBridge;
@@ -1048,6 +1052,23 @@ export function createBridge(
     },
     gpuMemory: {
       read: () => transport.invoke('diagnostics:gpu-memory'),
+    },
+    diagnostics: {
+      query: (filter, cursor) => transport.invoke('diagnostics:query', filter, cursor),
+      snapshot: (filter) => transport.invoke('diagnostics:snapshot', filter),
+      trace: (id, limit, cursor) => transport.invoke('diagnostics:trace', id, limit, cursor),
+      watch: (filter, cursor, timeoutMs) =>
+        transport.invoke('diagnostics:watch', filter, cursor, timeoutMs),
+      health: () => transport.invoke('diagnostics:health'),
+      setCapturePolicy: (settings) => transport.invoke('diagnostics:capture:set', settings),
+      setDetailedCapture: (minutes) => transport.invoke('diagnostics:capture:detailed', minutes),
+    },
+    diagnosticObservers: {
+      list: () => transport.invoke('diagnostics:observers:list'),
+      isEnabled: () => transport.invoke('diagnostics:observers:enabled'),
+      create: (name, scope) => transport.invoke('diagnostics:observers:create', name, scope),
+      revoke: (id) => transport.invoke('diagnostics:observers:revoke', id),
+      setEnabled: (enabled) => transport.invoke('diagnostics:observers:enable', enabled),
     },
     coding: {
       get: () => transport.invoke('coding:get') as Promise<CodingView>,

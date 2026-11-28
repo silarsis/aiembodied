@@ -80,6 +80,8 @@ export interface RoomHubOptions {
   heartbeatTimeoutMs?: number;
   recheckMs?: number;
   logger?: Pick<Console, 'warn' | 'info' | 'debug'>;
+  /** Scoped diagnostics observation API on the existing authenticated hub listener. */
+  diagnosticsObserver?: (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean>;
   /** Default `process.platform`. The firewall note is only for Windows. */
   platform?: NodeJS.Platform;
   /** Remembers that the firewall note was already shown on this PC, so it comes only the first time the hub listens. */
@@ -507,6 +509,7 @@ export class RoomHub {
     };
     try {
       const url = new URL(req.url ?? '/', 'http://hub');
+      if (await this.options.diagnosticsObserver?.(req, res, url)) return;
       if (url.pathname === '/app' || url.pathname.startsWith(WEB_PREFIX)) {
         await this.handleWeb(req, res, url, reply);
         return;

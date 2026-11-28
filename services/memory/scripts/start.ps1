@@ -105,5 +105,6 @@ if ((-not (Test-Path $python)) -or $stale) {
 $env:MEMORY_DATABASE_URL = $DatabaseUrl
 Write-Host "Starting memory engine on http://${HostName}:$Port (python: $python)"
 $ErrorActionPreference = 'Continue'
+& (Join-Path (Split-Path -Parent $root) "diagnostics\scripts\install.ps1") -Python $python
 & $python -m memory_engine serve --host $HostName --port $Port
 exit $LASTEXITCODE

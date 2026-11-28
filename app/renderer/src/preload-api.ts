@@ -15,6 +15,8 @@ import type {
   SatelliteBridge,
 } from '../../main/src/shared/satellite/bridge-types.js';
 import type { GpuMemoryBridge } from '../../main/src/shared/diagnostics/gpu-memory-types.js';
+import type { DiagnosticsBridge } from '../../main/src/shared/diagnostics/types.js';
+import type { ObserverBridge } from '../../main/src/shared/diagnostics/observer-types.js';
 import type {
   CodingBridge,
   CodingBusyBridge,
@@ -222,6 +224,8 @@ export interface PreloadApi {
   mcp?: McpBridge;
   memoryEngine?: MemoryEngineBridge;
   gpuMemory?: GpuMemoryBridge;
+  diagnostics?: DiagnosticsBridge;
+  diagnosticObservers?: ObserverBridge;
   switchboard?: SwitchboardBridge;
   presence?: PresenceBridge;
   floor?: FloorBridge;

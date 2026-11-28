@@ -45,7 +45,7 @@ The HTTP contract is in [API.md](API.md).
 ```powershell
 cd services\speech
 uv venv .venv --python 3.13
-uv pip install --python .venv\Scripts\python.exe -e ".[engines,test]"
+uv pip install --python .venv\Scripts\python.exe -e ..\diagnostics -e ".[engines,test]"
 ```
 
 `scripts\start.ps1` reinstalls the engines whenever `pyproject.toml` has changed since the last

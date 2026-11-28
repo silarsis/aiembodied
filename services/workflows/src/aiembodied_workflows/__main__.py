@@ -5,6 +5,10 @@ from __future__ import annotations
 import argparse
 import logging
 
+from aiembodied_diagnostics import configure_diagnostics, instrument_http
+from opentelemetry import trace
+from temporalio.contrib.opentelemetry import create_tracer_provider
+
 from .logs import setup_logging
 from .settings import Settings
 
@@ -21,6 +25,8 @@ def main(argv=None) -> int:
 
     settings = Settings.from_env()
     setup_logging(settings.log_level, settings.log_file)
+    if configure_diagnostics("workflows", "aiembodied", "temporalio.workflow"):
+        trace.set_tracer_provider(create_tracer_provider())
     log = logging.getLogger("aiembodied.main")
 
     import uvicorn
@@ -37,7 +43,13 @@ def main(argv=None) -> int:
         settings.namespace,
         "on" if settings.agent_life else "off",
     )
-    uvicorn.run(create_app(settings), host=a.host, port=a.port, log_config=None, log_level=settings.log_level.lower())
+    uvicorn.run(
+        instrument_http(create_app(settings), "workflows"),
+        host=a.host,
+        port=a.port,
+        log_config=None,
+        log_level=settings.log_level.lower(),
+    )
     return 0
 
 

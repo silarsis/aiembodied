@@ -1,6 +1,7 @@
 {
   "include": [
     "services/coder/src",
+    "services/diagnostics/src",
     "services/memory/src",
     "services/motion/src",
     "services/speech/src",
@@ -13,11 +14,12 @@
   "reportMissingModuleSource": "none",
   "baselineFile": ".basedpyright/baseline.json",
   "executionEnvironments": [
-    { "root": "services/coder/src" },
-    { "root": "services/memory/src" },
-    { "root": "services/motion/src" },
-    { "root": "services/speech/src" },
-    { "root": "services/switchboard/src" },
-    { "root": "services/workflows/src" }
+    { "root": "services/coder/src", "extraPaths": ["services/diagnostics/src"] },
+    { "root": "services/diagnostics/src" },
+    { "root": "services/memory/src", "extraPaths": ["services/diagnostics/src"] },
+    { "root": "services/motion/src", "extraPaths": ["services/diagnostics/src"] },
+    { "root": "services/speech/src", "extraPaths": ["services/diagnostics/src"] },
+    { "root": "services/switchboard/src", "extraPaths": ["services/diagnostics/src"] },
+    { "root": "services/workflows/src", "extraPaths": ["services/diagnostics/src"] }
   ]
 }

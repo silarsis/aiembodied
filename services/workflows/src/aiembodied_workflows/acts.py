@@ -72,6 +72,7 @@ async def run_act(
     timeout: float | None = None,
     heartbeat: Callable[[], None] | None = None,
     poll: float = POLL_SECONDS,
+    workflow_attempt: int | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> dict[str, Any]:
@@ -82,7 +83,8 @@ async def run_act(
     txn_id = f"act:{uuid.uuid4()}"
     deadline = now() + timedelta(seconds=timeout)
     event = build_act_event(avatar_id, kind, args or {}, workflow_id, txn_id, deadline)
-    resp = await http.post("/v1/events", json=event)
+    headers = _event_context(event, workflow_attempt)
+    resp = await http.post("/v1/events", json=event, headers=headers)
     resp.raise_for_status()
     # The switchboard expires open txns every 5 s, so allow a little past the deadline before giving up.
     give_up = deadline + timedelta(seconds=20)
@@ -119,8 +121,30 @@ def _finish(state: str, body: dict, kind: str) -> dict:
 
 
 async def publish_event(http: httpx.AsyncClient, event: dict) -> None:
-    resp = await http.post("/v1/events", json=event)
+    headers = _event_context(event)
+    resp = await http.post("/v1/events", json=event, headers=headers)
     resp.raise_for_status()
+
+
+def _event_context(event: dict, attempt: int | None = None) -> dict[str, str]:
+    from aiembodied_diagnostics import trace_headers
+
+    headers = trace_headers()
+    if "traceparent" not in headers:
+        return headers
+    propagated: dict[str, str | int] = {"traceparent": headers["traceparent"]}
+    for header, field in (
+        ("tracestate", "tracestate"),
+        ("x-aiembodied-activity-id", "activityId"),
+        ("x-aiembodied-workflow-run-id", "workflowRunId"),
+        ("x-aiembodied-workflow-activity-id", "workflowActivityId"),
+    ):
+        if header in headers:
+            propagated[field] = headers[header]
+    if attempt is not None:
+        propagated["workflowAttempt"] = attempt
+    event["payload"] = {**event["payload"], "traceContext": propagated}
+    return headers
 
 
 def journal_event(kind: str, workflow_id: str, avatar_id: str | None, text: str, extra: dict | None = None) -> dict:

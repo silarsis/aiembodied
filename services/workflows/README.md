@@ -24,7 +24,7 @@ kinds; one at a time, so only one model call or tool runs at a time).
 .\scripts\start.ps1                # http://127.0.0.1:8198, venv in .venv
 ```
 
-Or by hand: `pip install -e .[test]`, then `python -m aiembodied_workflows serve [--host 127.0.0.1] [--port 8198]`.
+Or by hand: `pip install -e ../diagnostics -e .[test]`, then `python -m aiembodied_workflows serve [--host 127.0.0.1] [--port 8198]`.
 Tests: `python -m pytest -q`. Needs Python 3.12 or later (the app's start script uses 3.13).
 
 The service needs the Temporal server (`..\temporal\scripts\start.ps1`), the switchboard (8196) and the memory engine

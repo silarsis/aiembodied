@@ -28,6 +28,7 @@ import type {
   LocalVoiceSystemStatus,
   LocalVoiceTranscribeResult,
 } from '../shared/local-voice/types.js';
+import { withDiagnosticSpan } from '../diagnostics/tracing.js';
 
 type Logger = Pick<Console, 'info' | 'warn' | 'error' | 'debug'>;
 
@@ -400,15 +401,46 @@ export class LocalVoiceService {
       inputText = taken.text;
     }
     try {
-      return await this.runTurn(request, emit, {
-        requestId,
-        preview,
-        system,
-        silent,
-        inputText,
-        systemNote,
-        restoreNotes,
+      this.logger?.info('Voice activity started', {
+        kind: 'activity',
+        outcome: 'started',
+        activityId: requestId,
+        avatarId: this.avatarId,
+        component: 'local-voice',
+        eventName: 'voice.turn',
+        classification: 'metadata',
       });
+      const result = await withDiagnosticSpan(
+        'voice.turn',
+        {
+          'service.name': 'local-voice',
+          'activity.id': requestId,
+          'avatar.id': this.avatarId,
+        },
+        async (span) => {
+          const turnResult = await this.runTurn(request, emit, {
+            requestId,
+            preview,
+            system,
+            silent,
+            inputText,
+            systemNote,
+            restoreNotes,
+          });
+          span.setAttribute('outcome', turnResult.cancelled ? 'cancelled' : 'succeeded');
+          return turnResult;
+        },
+      );
+      this.logger?.info('Voice activity finished', {
+        kind: 'activity',
+        outcome: result.cancelled ? 'cancelled' : 'succeeded',
+        activityId: requestId,
+        avatarId: this.avatarId,
+        component: 'local-voice',
+        eventName: 'voice.turn',
+        classification: 'metadata',
+      });
+      return result;
     } catch (error) {
       restoreNotes?.();
       throw error;

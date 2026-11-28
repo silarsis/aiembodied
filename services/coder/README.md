@@ -15,7 +15,7 @@ npm install -g @earendil-works/pi-coding-agent     # once
 .\scripts\start.ps1                                # http://127.0.0.1:8195, venv in .venv
 ```
 
-Or by hand: `pip install -e .[test]`, then `python -m coder` (or `coding-runner`). Tests: `pytest`
+Or by hand: `pip install -e ../diagnostics -e .[test]`, then `python -m coder` (or `coding-runner`). Tests: `pytest`
 (they use a fake pi, so neither pi nor a model is needed). Needs Python 3.10+ and git.
 
 ## Settings (environment variables, all optional)

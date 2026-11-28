@@ -609,7 +609,18 @@ export async function ensureLocalServices(
         '-EncodedCommand',
         Buffer.from(command, 'utf16le').toString('base64'),
       ],
-      { cwd: repoRoot, env, stdio: 'ignore', windowsHide: true, timeout: 30_000 },
+      {
+        cwd: repoRoot,
+        env: {
+          ...env,
+          AIEMBODIED_DIAGNOSTICS_SPOOL_DIR:
+            env.AIEMBODIED_DIAGNOSTICS_SPOOL_DIR ??
+            join(repoRoot, '.dev-home', 'diagnostics', 'spool'),
+        },
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: 30_000,
+      },
     );
     let pid = Number.NaN;
     try {

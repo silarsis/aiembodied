@@ -2,6 +2,7 @@ import type {
   SpeechTtsEngine,
   SpeechTtsModel,
 } from '../shared/local-voice/speech-service-client-types.js';
+import { injectTraceHeaders } from '../diagnostics/tracing.js';
 /** Client for services/speech (contract in services/speech/API.md). */
 
 export interface SpeechServiceHealth {
@@ -81,7 +82,7 @@ export class SpeechServiceClient {
   ): Promise<{ text: string; timings: Record<string, number> }> {
     const response = await this.fetchFn(`${this.baseUrl}/v1/stt`, {
       method: 'POST',
-      headers: { 'Content-Type': 'audio/wav' },
+      headers: injectTraceHeaders({ 'Content-Type': 'audio/wav' }),
       body: new Blob([new Uint8Array(wav)], { type: 'audio/wav' }),
       signal: options.signal,
     });
@@ -122,7 +123,7 @@ export class SpeechServiceClient {
   async downloadTtsModel(engine: string, model: string): Promise<void> {
     const response = await this.fetchFn(`${this.baseUrl}/v1/tts/download`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: injectTraceHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ engine, model }),
       signal: AbortSignal.timeout(10_000),
     });

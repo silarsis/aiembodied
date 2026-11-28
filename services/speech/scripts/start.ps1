@@ -64,5 +64,6 @@ $env:HF_HUB_DISABLE_SYMLINKS_WARNING = '1'
 Write-Host "Starting speech service on http://${HostName}:$Port (stt: $Stt, python: $python)"
 # Native stderr (llama.cpp/uvicorn logs) must not become terminating errors under 'Stop'.
 $ErrorActionPreference = 'Continue'
+& (Join-Path (Split-Path -Parent $root) "diagnostics\scripts\install.ps1") -Python $python
 & $python @cliArgs
 exit $LASTEXITCODE
