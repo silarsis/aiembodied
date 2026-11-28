@@ -10,9 +10,18 @@
  * before the wake word is thrown away: an utterance that spans it is cut at the detection.
  */
 import type { LocalVoiceBridge } from '../preload-api.js';
-import type { LocalVoiceEvent, LocalVoiceStatus } from '../../../main/src/local-voice/types.js';
-import type { RealtimeClientCallbacks, RealtimeClientOptions, RealtimeClientState } from './realtime-client.js';
+import type {
+  LocalVoiceEvent,
+  LocalVoiceStatus,
+} from '../../../main/src/shared/local-voice/types.js';
+import type {
+  RealtimeClientCallbacks,
+  RealtimeClientOptions,
+  RealtimeClientState,
+} from './realtime-client.js';
 import type { VoiceActivity, VoicePhase } from './voice-activity.js';
+// &no-inline keeps Vite from turning the tiny worklet into a data: URL; addModule needs a real file.
+import micCaptureWorkletUrl from './mic-capture.worklet.js?url&no-inline';
 
 /** The avatar that answers when an event or result names none. */
 export const DEFAULT_SPEAKER_ID = 'echo';
@@ -66,6 +75,8 @@ export interface LocalVoiceClientOptions {
   /** How often to re-check the local services while they are down. */
   statusPollMs?: number;
   createAudioContext?: () => AudioContext;
+  /** Builds the mic capture node (an AudioWorkletNode); overridable so tests can supply a fake. */
+  createMicCaptureNode?: (context: AudioContext) => AudioWorkletNode;
   now?: () => number;
   /** Tell the main process that Kevin barged in on avatar chatter (the floor drops its queued turns). */
   interruptFloor?: () => Promise<void> | void;
@@ -76,6 +87,7 @@ type SessionConfig = NonNullable<RealtimeClientOptions['sessionConfig']>;
 // The upstream mic stream is already gated to silence by the renderer VAD, so any real signal
 // counts as speech.
 const SPEECH_RMS = 0.004;
+// Mic frames delivered to handleAudio, in samples (the capture worklet batches 128-sample quanta).
 const PROCESSOR_FRAME = 2048;
 const PLAYBACK_TAIL_MS = 300;
 const WAKE_GRACE_MS = 600;
@@ -93,6 +105,7 @@ export class LocalVoiceClient {
   private readonly wakeWindowMs: number;
   private readonly statusPollMs: number;
   private readonly createAudioContext: () => AudioContext;
+  private readonly createMicCaptureNode: (context: AudioContext) => AudioWorkletNode;
   private readonly now: () => number;
   private readonly interruptFloor: (() => Promise<void> | void) | undefined;
   private readonly segmenter: UtteranceSegmenter;
@@ -100,7 +113,7 @@ export class LocalVoiceClient {
   private sessionConfig: SessionConfig = {};
   private context: AudioContext | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
-  private processor: ScriptProcessorNode | null = null;
+  private processor: AudioWorkletNode | null = null;
   private sink: GainNode | null = null;
   /** One audio output per avatar, created lazily; `echo` is created at connect. */
   private readonly outputs = new Map<string, MediaStreamAudioDestinationNode>();
@@ -175,6 +188,17 @@ export class LocalVoiceClient {
     this.wakeWindowMs = options.wakeWindowMs ?? 8000;
     this.statusPollMs = options.statusPollMs ?? 5000;
     this.createAudioContext = options.createAudioContext ?? (() => new AudioContext());
+    this.createMicCaptureNode =
+      options.createMicCaptureNode ??
+      ((context) =>
+        new AudioWorkletNode(context, 'aiembodied-mic-capture', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+          channelCount: 1,
+          channelCountMode: 'explicit',
+          processorOptions: { frameSize: PROCESSOR_FRAME },
+        }));
     this.now = options.now ?? Date.now;
     this.interruptFloor = options.interruptFloor;
     this.segmenter = new UtteranceSegmenter({
@@ -282,7 +306,10 @@ export class LocalVoiceClient {
    * the conversation's output with lip-sync. It stays out of the conversation history and memory.
    * Returns null when the conversation is not running; the caller then plays it on its own.
    */
-  async preview(text: string, instructions?: string): Promise<{ text: string; cancelled: boolean } | null> {
+  async preview(
+    text: string,
+    instructions?: string,
+  ): Promise<{ text: string; cancelled: boolean } | null> {
     const bridge = this.getBridge();
     const context = this.context;
     const output = this.output;
@@ -295,7 +322,11 @@ export class LocalVoiceClient {
     this.busy = true;
     const connectionId = this.connectionId;
     const previousPhase = this.activity.phase;
-    const turn = new Turn(`preview-${this.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, context, output);
+    const turn = new Turn(
+      `preview-${this.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      context,
+      output,
+    );
     this.ownRequestIds.push(turn.requestId);
     turn.onSentenceStart = (sentence, first) => {
       if (first) {
@@ -305,7 +336,12 @@ export class LocalVoiceClient {
     };
     this.turn = turn;
     try {
-      const result = await bridge.respond({ requestId: turn.requestId, text, instructions, preview: true });
+      const result = await bridge.respond({
+        requestId: turn.requestId,
+        text,
+        instructions,
+        preview: true,
+      });
       await turn.finished();
       return { text: result.text, cancelled: result.cancelled === true };
     } finally {
@@ -385,16 +421,27 @@ export class LocalVoiceClient {
 
     const context = this.createAudioContext();
     await context.resume?.();
+    try {
+      await context.audioWorklet.addModule(micCaptureWorkletUrl);
+    } catch (error) {
+      void context.close().catch(() => undefined);
+      throw error;
+    }
+    if (connectionId !== this.connectionId || this.disposed) {
+      // disconnect()/dispose() ran while the worklet module loaded; nothing was wired up yet.
+      void context.close().catch(() => undefined);
+      return;
+    }
     const source = context.createMediaStreamSource(options.inputStream);
-    const processor = context.createScriptProcessor(PROCESSOR_FRAME, 1, 1);
+    const processor = this.createMicCaptureNode(context);
     const sink = context.createGain();
     sink.gain.value = 0;
     source.connect(processor);
     processor.connect(sink);
     sink.connect(context.destination);
     const output = context.createMediaStreamDestination();
-    processor.onaudioprocess = (event) => {
-      this.handleAudio(event.inputBuffer.getChannelData(0), context.sampleRate);
+    processor.port.onmessage = (event: MessageEvent) => {
+      this.handleAudio(event.data as Float32Array, context.sampleRate);
     };
 
     this.context = context;
@@ -566,7 +613,13 @@ export class LocalVoiceClient {
    */
   private async maybeRunSystemTurn(): Promise<void> {
     const bridge = this.getBridge();
-    if (this.systemReady.size === 0 || !bridge || this.state.status !== 'connected' || this.busy || this.segmenter.inProgress) {
+    if (
+      this.systemReady.size === 0 ||
+      !bridge ||
+      this.state.status !== 'connected' ||
+      this.busy ||
+      this.segmenter.inProgress
+    ) {
       return;
     }
     const avatarId = this.systemReady.values().next().value as string;
@@ -640,16 +693,23 @@ export class LocalVoiceClient {
         if (admitted === null) {
           const durationMs = heard.endAt - heard.startAt;
           this.log('info', 'Ignoring speech without the wake word', { durationMs });
-          this.setActivity('waiting', `Ignored ${(durationMs / 1000).toFixed(1)} s of speech without the wake word`);
+          this.setActivity(
+            'waiting',
+            `Ignored ${(durationMs / 1000).toFixed(1)} s of speech without the wake word`,
+          );
           return;
         }
         if (admitted === 'wake-only') {
-          this.log('info', 'Dropped speech before the wake word', { durationMs: heard.endAt - heard.startAt });
+          this.log('info', 'Dropped speech before the wake word', {
+            durationMs: heard.endAt - heard.startAt,
+          });
           this.listen('Wake word heard: say your request');
           return;
         }
         if (admitted !== heard) {
-          this.log('info', 'Dropped speech before the wake word', { droppedMs: admitted.startAt - heard.startAt });
+          this.log('info', 'Dropped speech before the wake word', {
+            droppedMs: admitted.startAt - heard.startAt,
+          });
         }
         utterance = admitted;
       }
@@ -658,13 +718,18 @@ export class LocalVoiceClient {
       this.yieldToKevin();
       this.setActivity('transcribing');
       const endedAt = this.now();
-      const transcript = await bridge.transcribe(encodeWav(utterance.samples, utterance.sampleRate));
+      const transcript = await bridge.transcribe(
+        encodeWav(utterance.samples, utterance.sampleRate),
+      );
       if (connectionId !== this.connectionId) {
         return;
       }
       this.timing = { endedAt, transcriptAt: this.now() };
       const text = this.stripWakePhrase(transcript.text);
-      this.log('info', 'Local voice transcript', { text: transcript.text, timings: transcript.timings });
+      this.log('info', 'Local voice transcript', {
+        text: transcript.text,
+        timings: transcript.timings,
+      });
       if (!text) {
         // Only the wake word was said: keep listening for the request.
         this.listen('Wake word heard: say your request');
@@ -687,7 +752,11 @@ export class LocalVoiceClient {
   }
 
   /** What was said, from the transcript on: record it, run the turn, play the answer, then listen for a follow-up. */
-  private async takeText(bridge: LocalVoiceBridge, text: string, connectionId: number): Promise<void> {
+  private async takeText(
+    bridge: LocalVoiceBridge,
+    text: string,
+    connectionId: number,
+  ): Promise<void> {
     this.callbacks.onUserTranscript?.(text);
     this.setActivity('thinking', `“${text}”`);
     await this.respond(bridge, text, connectionId, false);
@@ -752,7 +821,8 @@ export class LocalVoiceClient {
         if (timing) {
           const at = this.now();
           this.callbacks.onTurnTiming?.({
-            transcriptMs: timing.transcriptAt === null ? null : timing.transcriptAt - timing.endedAt,
+            transcriptMs:
+              timing.transcriptAt === null ? null : timing.transcriptAt - timing.endedAt,
             firstAudioMs: turn.firstAudioAt === null ? null : turn.firstAudioAt - timing.endedAt,
             playbackMs: at - timing.endedAt,
           });
@@ -776,7 +846,14 @@ export class LocalVoiceClient {
       text,
       instructions: this.sessionConfig.instructions,
       // Only a system turn names its avatar; Kevin's own turns go through the floor.
-      ...(system ? { system: true, ...(systemAvatarId && systemAvatarId !== DEFAULT_SPEAKER_ID ? { avatarId: systemAvatarId } : {}) } : {}),
+      ...(system
+        ? {
+            system: true,
+            ...(systemAvatarId && systemAvatarId !== DEFAULT_SPEAKER_ID
+              ? { avatarId: systemAvatarId }
+              : {}),
+          }
+        : {}),
     });
     await turn.finished();
     if (connectionId !== this.connectionId) {
@@ -841,7 +918,9 @@ export class LocalVoiceClient {
     }
     if (event.type === 'sentence') {
       this.routeTurn(turn, event.avatarId || DEFAULT_SPEAKER_ID);
-      turn.enqueue(event.text, event.wav, (error) => this.log('warn', 'Failed to decode reply audio', describe(error)));
+      turn.enqueue(event.text, event.wav, (error) =>
+        this.log('warn', 'Failed to decode reply audio', describe(error)),
+      );
     } else if (event.type === 'error') {
       this.log('error', 'Local voice reply error', { message: event.message });
       this.setActivity('error', `Reply failed: ${event.message}`);
@@ -860,7 +939,12 @@ export class LocalVoiceClient {
    * microphone or the busy state.
    */
   private handleChatterEvent(event: LocalVoiceEvent): void {
-    if (event.type !== 'sentence' || !this.context || this.disposed || this.state.status !== 'connected') {
+    if (
+      event.type !== 'sentence' ||
+      !this.context ||
+      this.disposed ||
+      this.state.status !== 'connected'
+    ) {
       return;
     }
     if (this.ownRequestIds.includes(event.requestId)) {
@@ -887,7 +971,11 @@ export class LocalVoiceClient {
           } else {
             this.callbacks.onFirstAudioFrame?.(avatarId);
           }
-          if (!this.busy && this.chatterPhaseBefore === null && (this.activity.phase === 'waiting' || this.activity.phase === 'listening')) {
+          if (
+            !this.busy &&
+            this.chatterPhaseBefore === null &&
+            (this.activity.phase === 'waiting' || this.activity.phase === 'listening')
+          ) {
             this.chatterPhaseBefore = this.activity.phase;
             this.setActivity('responding', 'Avatar chatter');
           }
@@ -898,7 +986,9 @@ export class LocalVoiceClient {
       turn = created;
       isNew = true;
     }
-    turn.enqueue(event.text, event.wav, (error) => this.log('warn', 'Failed to decode chatter audio', describe(error)));
+    turn.enqueue(event.text, event.wav, (error) =>
+      this.log('warn', 'Failed to decode chatter audio', describe(error)),
+    );
     if (isNew) {
       const tracked = turn;
       // Forget the turn once what is queued has played (its next sentence, if any, starts a new one).
@@ -922,7 +1012,11 @@ export class LocalVoiceClient {
     }
     const before = this.chatterPhaseBefore;
     this.chatterPhaseBefore = null;
-    if (!this.busy && this.activity.phase === 'responding' && this.activity.detail === 'Avatar chatter') {
+    if (
+      !this.busy &&
+      this.activity.phase === 'responding' &&
+      this.activity.detail === 'Avatar chatter'
+    ) {
       this.setActivity(before);
     }
   }
@@ -976,12 +1070,15 @@ export class LocalVoiceClient {
       return;
     }
     const remainingMs = this.awakeUntil - this.now();
-    this.awakeTimer = window.setTimeout(() => {
-      this.awakeTimer = null;
-      if (!this.busy && this.activity.phase === 'listening') {
-        this.setActivity('waiting');
-      }
-    }, Math.max(0, remainingMs));
+    this.awakeTimer = window.setTimeout(
+      () => {
+        this.awakeTimer = null;
+        if (!this.busy && this.activity.phase === 'listening') {
+          this.setActivity('waiting');
+        }
+      },
+      Math.max(0, remainingMs),
+    );
   }
 
   private setActivity(phase: VoicePhase, detail?: string): void {
@@ -1012,7 +1109,8 @@ export class LocalVoiceClient {
     this.unsubscribeSystemReady?.();
     this.unsubscribeSystemReady = null;
     if (this.processor) {
-      this.processor.onaudioprocess = null;
+      this.processor.port.onmessage = null;
+      this.processor.port.close();
     }
     this.source?.disconnect();
     this.processor?.disconnect();
@@ -1030,7 +1128,8 @@ export class LocalVoiceClient {
   }
 
   private async applyOutputDevice(): Promise<void> {
-    const element = this.remoteAudioElement as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
+    const element = this.remoteAudioElement as
+      (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
     if (!element || typeof element.setSinkId !== 'function') {
       return;
     }
@@ -1069,13 +1168,19 @@ export async function playPreviewReply(
         console.warn('Preview: could not use the chosen output device', error);
       });
     }
-    const turn = new Turn(`preview-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, context, context.destination);
+    const turn = new Turn(
+      `preview-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      context,
+      context.destination,
+    );
     const unsubscribe = bridge.onEvent((event) => {
       if (event.requestId !== turn.requestId) {
         return;
       }
       if (event.type === 'sentence') {
-        turn.enqueue(event.text, event.wav, (error) => console.warn('Preview: failed to decode reply audio', error));
+        turn.enqueue(event.text, event.wav, (error) =>
+          console.warn('Preview: failed to decode reply audio', error),
+        );
       }
     });
     try {
@@ -1139,7 +1244,8 @@ class Turn {
         return;
       }
       try {
-        const audio = wav.byteLength > 0 ? await this.context.decodeAudioData(copyBuffer(wav)) : null;
+        const audio =
+          wav.byteLength > 0 ? await this.context.decodeAudioData(copyBuffer(wav)) : null;
         if (this.stopped) {
           return;
         }
@@ -1217,7 +1323,9 @@ export class UtteranceSegmenter {
   private speechMs = 0;
   private sampleRate = 48000;
 
-  constructor(private readonly options: { silenceMs: number; minSpeechMs: number; maxUtteranceMs: number }) {}
+  constructor(
+    private readonly options: { silenceMs: number; minSpeechMs: number; maxUtteranceMs: number },
+  ) {}
 
   push(samples: Float32Array, sampleRate: number, nowMs: number): Utterance | null {
     this.sampleRate = sampleRate;

@@ -30,8 +30,14 @@ import {
 import type { LimbEnd } from './contact-body.js';
 import type { AvatarOccupancy } from './room-occupancy.js';
 import { bakedRootPose, worldToMotion, type RootPose } from './scene-frames.js';
-import type { Vec3 } from '../../../main/src/rooms/types.js';
-import { isMotionTraceEnabled, isSettleRetryEnabled, round, trace as defaultTrace, type TraceFn } from './motion-trace.js';
+import type { Vec3 } from '../../../main/src/shared/rooms/types.js';
+import {
+  isMotionTraceEnabled,
+  isSettleRetryEnabled,
+  round,
+  trace as defaultTrace,
+  type TraceFn,
+} from './motion-trace.js';
 
 export type { ClipEndAction };
 
@@ -73,10 +79,14 @@ export interface SceneEnv {
   detach(event: StreamEvent): void;
   /** Puts every carried object back where it came from (the room is going away). */
   releaseHeld(): void;
+  /** The avatar is sitting down on this object: keep the pelvis from sinking below its surface while the clip lowers it. */
+  approachSeat?(objectId: string): void;
   /** The avatar sat down on this object and its sit clip is held: fit the pelvis onto the seat surface. */
   setSeat?(objectId: string): void;
   /** The avatar is standing (or getting up): let the seat fit ease away. */
   clearSeat?(): void;
+  /** Whether a motion stream is playing for this avatar now (the seated head settle only runs while none is). */
+  setStreamPlaying?(playing: boolean): void;
   /** Limb ends that are missing their animated place right now. Absent without a contact solver. */
   contactMisses?(): ContactReport[];
   /** Calls `listener` when a limb end starts to miss; returns the unsubscribe function. */
@@ -103,7 +113,7 @@ export interface SceneExecutorOptions {
   trace?: TraceFn;
   /** Whether tracing is on; the trace builders do not run while it is not (default: the motion trace switch). */
   tracing?: () => boolean;
-  /** Whether a sit that ends with legs in furniture is re-tried with settle streams (default: the debug switch, on). */
+  /** Whether a sit that ends with legs in furniture is re-tried with settle streams (default: the debug switch, off). */
   settleRetries?: () => boolean;
 }
 
@@ -160,6 +170,8 @@ const CONTACT_SETTLE_MS = 600;
 export const MAX_REPLANS = 2;
 /** A miss on a limb the action did not aim at only matters once it has lasted this long (seconds). */
 const UNTARGETED_MISS_SECONDS = 1;
+/** A leg end must be further than this from its animated place (metres) before a repair stream is worth playing. */
+export const REPAIR_MISS_DISTANCE = 0.1;
 
 const LEG_JOINT: Partial<Record<LimbEnd, AvatarMotionJoint>> = {
   leftKnee: 'left_knee',
@@ -211,7 +223,8 @@ export class SceneActionExecutor {
     this.now = options.now ?? (() => Date.now());
     this.newId = options.newId ?? (() => Math.random().toString(36).slice(2, 10));
     this.setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
-    this.clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+    this.clearTimer =
+      options.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
   }
 
   /** Writes a motion trace line; `build` runs only while tracing is on. */
@@ -347,6 +360,7 @@ export class SceneActionExecutor {
       stream.done.resolve();
     }
     this.streams.clear();
+    this.env?.setStreamPlaying?.(false);
     try {
       this.env?.releaseHeld();
     } catch (error) {
@@ -419,7 +433,11 @@ export class SceneActionExecutor {
     }
   }
 
-  private async runPlan(item: Extract<QueueItem, { type: 'plan' }>, generation: number, epoch: number): Promise<void> {
+  private async runPlan(
+    item: Extract<QueueItem, { type: 'plan' }>,
+    generation: number,
+    epoch: number,
+  ): Promise<void> {
     const world = this.env?.planWorld();
     if (!world) return;
     let actions: SceneAction[];
@@ -436,7 +454,12 @@ export class SceneActionExecutor {
     return generation !== this.generation || epoch !== this.epoch;
   }
 
-  private async runAction(action: SceneAction, generation: number, epoch: number, depth: number): Promise<void> {
+  private async runAction(
+    action: SceneAction,
+    generation: number,
+    epoch: number,
+    depth: number,
+  ): Promise<void> {
     if (this.stale(generation, epoch)) return;
     const env = this.env;
     if (!env) return;
@@ -464,7 +487,8 @@ export class SceneActionExecutor {
         console.warn(`[scene-actions] giving up on ${action.kind}: too many steps to get ready`);
         return;
       }
-      for (const inserted of plan.actions) await this.runAction(inserted, generation, epoch, depth + 1);
+      for (const inserted of plan.actions)
+        await this.runAction(inserted, generation, epoch, depth + 1);
       await this.runAction(action, generation, epoch, depth + 1);
       return;
     }
@@ -518,7 +542,8 @@ export class SceneActionExecutor {
     try {
       for (let attempt = 0; ; attempt += 1) {
         await this.wait(CONTACT_SETTLE_MS);
-        if (this.stale(generation, epoch) || this.state.posture !== 'seated' || !this.state.seat) return;
+        if (this.stale(generation, epoch) || this.state.posture !== 'seated' || !this.state.seat)
+          return;
         const missing = this.legMisses(env, current);
         this.tr('settle.check', () => ({
           label: original.label,
@@ -529,7 +554,11 @@ export class SceneActionExecutor {
         if (missing.length === 0) return;
         for (const miss of missing) if (miss.objectId) blockers.set(miss.end, miss.objectId);
         if (attempt >= MAX_REPLANS) {
-          this.tr('settle.giveup', () => ({ label: original.label, attempts: attempt, misses: missing.map((miss) => this.describeMiss(miss)) }));
+          this.tr('settle.giveup', () => ({
+            label: original.label,
+            attempts: attempt,
+            misses: missing.map((miss) => this.describeMiss(miss)),
+          }));
           this.recordFailure(world, original.label, missing, blockers);
           return;
         }
@@ -549,7 +578,12 @@ export class SceneActionExecutor {
           await this.runStream(repair, generation, epoch);
         } catch (error) {
           console.warn('[scene-actions] the settle stream failed', error);
-          this.tr('settle.outcome', () => ({ label: original.label, attempt, outcome: 'error', message: String(error) }));
+          this.tr('settle.outcome', () => ({
+            label: original.label,
+            attempt,
+            outcome: 'error',
+            message: String(error),
+          }));
           return;
         }
         this.tr('settle.outcome', () => ({ label: original.label, attempt, outcome: 'played' }));
@@ -567,7 +601,11 @@ export class SceneActionExecutor {
     );
     return (env.contactMisses?.() ?? []).filter((miss) => {
       const joint = LEG_JOINT[miss.end];
-      return joint !== undefined && (aimed.has(joint) || miss.seconds > UNTARGETED_MISS_SECONDS);
+      return (
+        joint !== undefined &&
+        miss.distance > REPAIR_MISS_DISTANCE &&
+        (aimed.has(joint) || miss.seconds > UNTARGETED_MISS_SECONDS)
+      );
     });
   }
 
@@ -606,7 +644,10 @@ export class SceneActionExecutor {
       observed.height = y;
     }
     const holdFrom = settle.targets.reduce((least, target) => Math.min(least, target.t), Infinity);
-    const holdUntil = settle.targets.reduce((most, target) => Math.max(most, target.until ?? target.t), 0);
+    const holdUntil = settle.targets.reduce(
+      (most, target) => Math.max(most, target.until ?? target.t),
+      0,
+    );
     const jointTargets: AvatarMotionTarget[] = [...positions].map(([joint, position]) => ({
       t: holdFrom,
       until: holdUntil,
@@ -643,7 +684,12 @@ export class SceneActionExecutor {
   }
 
   /** The trace line for a planned action: the full stream request and, for a sit, the world inputs it was planned from. */
-  private describePlan(action: SceneAction, plan: ActionPlan, world: PlanWorld, depth: number): Record<string, unknown> {
+  private describePlan(
+    action: SceneAction,
+    plan: ActionPlan,
+    world: PlanWorld,
+    depth: number,
+  ): Record<string, unknown> {
     const base = { action, depth, planType: plan.type };
     if (plan.type === 'skip') return { ...base, reason: plan.reason };
     if (plan.type === 'insert') return { ...base, inserted: plan.actions };
@@ -656,7 +702,12 @@ export class SceneActionExecutor {
       frame: stream.frame,
       expectedEnd: stream.expectedEnd,
       outcome: stream.outcome,
-      events: stream.events.map((event) => ({ t: event.t, kind: event.kind, objectId: event.objectId, hand: event.hand })),
+      events: stream.events.map((event) => ({
+        t: event.t,
+        kind: event.kind,
+        objectId: event.objectId,
+        hand: event.hand,
+      })),
       settle: stream.settle ?? null,
       ...(seated
         ? {
@@ -673,8 +724,14 @@ export class SceneActionExecutor {
     };
   }
 
-  private recordFailure(world: PlanWorld, label: string, missing: ContactReport[], blockers: Map<LimbEnd, string>): void {
-    const nameOf = (id: string) => world.room.objects.find((object) => object.id === id)?.name ?? id;
+  private recordFailure(
+    world: PlanWorld,
+    label: string,
+    missing: ContactReport[],
+    blockers: Map<LimbEnd, string>,
+  ): void {
+    const nameOf = (id: string) =>
+      world.room.objects.find((object) => object.id === id)?.name ?? id;
     for (const miss of missing) {
       const blocker = miss.objectId ?? blockers.get(miss.end);
       const text = `couldn't reach its ${LIMB_NAME[miss.end]} target${blocker ? ` (blocked by ${nameOf(blocker)})` : ''}`;
@@ -687,7 +744,11 @@ export class SceneActionExecutor {
 
   // -- Streams --------------------------------------------------------------------------------
 
-  private async runStream(planned: PlannedStream, generation: number, epoch: number): Promise<void> {
+  private async runStream(
+    planned: PlannedStream,
+    generation: number,
+    epoch: number,
+  ): Promise<void> {
     // Only one avatar walks at a time; gestures, looks and in-place actions never wait.
     const occupancy = this.occupancy;
     let releaseWalk: (() => void) | null = null;
@@ -715,7 +776,9 @@ export class SceneActionExecutor {
       id,
       planned,
       interruptible:
-        planned.outcome.posture === 'standing' && planned.events.length === 0 && request.continueFrom === undefined,
+        planned.outcome.posture === 'standing' &&
+        planned.events.length === 0 &&
+        request.continueFrom === undefined,
       enqueued: 0,
       finished: 0,
       generationEnded: false,
@@ -727,8 +790,12 @@ export class SceneActionExecutor {
       done: deferred(),
     };
     this.streams.set(id, stream);
+    this.env?.setStreamPlaying?.(true);
     // Getting up (or walking off) starts from the plain floor, so the seat fit eases out first.
     if (this.state.posture === 'seated' && !planned.repair) this.env?.clearSeat?.();
+    else if (planned.outcome.posture === 'seated' && !planned.repair) {
+      this.env?.approachSeat?.(planned.outcome.seat.objectId);
+    }
     this.emit({ type: 'start', id, label: planned.label });
     this.tr('stream.start', () => ({
       streamId: id,
@@ -765,17 +832,29 @@ export class SceneActionExecutor {
     );
 
     await stream.done.promise;
-    if (generation === this.generation) this.streams.delete(id);
+    if (generation === this.generation) {
+      this.streams.delete(id);
+      this.env?.setStreamPlaying?.(this.streams.size > 0);
+    }
   }
 
-  private generationEnded(stream: RunningStream, error: unknown, summary: AvatarMotionStreamResult | null): void {
+  private generationEnded(
+    stream: RunningStream,
+    error: unknown,
+    summary: AvatarMotionStreamResult | null,
+  ): void {
     if (stream.settled || stream.generationEnded) return;
     stream.generationEnded = true;
     if (error && !stream.cancelled) {
       stream.failed = true;
       const message = error instanceof Error ? error.message : String(error);
       console.warn(`[scene-actions] ${stream.planned.label} failed:`, message);
-      this.tr('stream.error', () => ({ streamId: stream.id, label: stream.planned.label, message, enqueued: stream.enqueued }));
+      this.tr('stream.error', () => ({
+        streamId: stream.id,
+        label: stream.planned.label,
+        message,
+        enqueued: stream.enqueued,
+      }));
       this.emit({ type: 'failed', id: stream.id, message });
     } else if (summary) {
       this.tr('stream.done', () => ({
@@ -784,7 +863,11 @@ export class SceneActionExecutor {
         chunks: summary.chunks,
         session: summary.session ?? null,
       }));
-      this.emit({ type: 'done', id: stream.id, detail: `${summary.chunks} chunk${summary.chunks === 1 ? '' : 's'}` });
+      this.emit({
+        type: 'done',
+        id: stream.id,
+        detail: `${summary.chunks} chunk${summary.chunks === 1 ? '' : 's'}`,
+      });
     }
     if (stream.finished >= stream.enqueued) this.finalize(stream);
   }
@@ -816,7 +899,8 @@ export class SceneActionExecutor {
     if (!env) return;
     try {
       if (event.kind === 'attach') {
-        if (env.attach(event.objectId, event.hand)) this.state = { ...this.state, held: { objectId: event.objectId, hand: event.hand } };
+        if (env.attach(event.objectId, event.hand))
+          this.state = { ...this.state, held: { objectId: event.objectId, hand: event.hand } };
         else console.warn(`[scene-actions] could not pick up ${event.objectId}`);
       } else {
         env.detach(event);
@@ -845,7 +929,8 @@ export class SceneActionExecutor {
     let verdict: ClipEndAction;
     const env = this.env;
     if (env && played) {
-      const endPose = stream.lastEndPose ?? (stream.cancelled || stream.failed ? undefined : planned.expectedEnd);
+      const endPose =
+        stream.lastEndPose ?? (stream.cancelled || stream.failed ? undefined : planned.expectedEnd);
       const { outcome } = planned;
       const session = stream.failed || stream.cancelled ? undefined : stream.session;
       this.tr('stream.final', () => ({
@@ -877,7 +962,9 @@ export class SceneActionExecutor {
         if (endPose) {
           env.setRootPose(bakedRootPose(planned.frame, endPose));
         } else {
-          console.warn('[scene-actions] the motion service reported no end pose; the avatar returns to where it started');
+          console.warn(
+            '[scene-actions] the motion service reported no end pose; the avatar returns to where it started',
+          );
         }
         this.state = { ...this.state, posture: 'standing', seat: undefined };
         env.clearSeat?.();
@@ -896,7 +983,9 @@ export class SceneActionExecutor {
     try {
       occupancy.releaseSpot();
       occupancy.keepOnly({
-        ...(this.state.posture === 'seated' && this.state.seat ? { seat: this.state.seat.objectId } : {}),
+        ...(this.state.posture === 'seated' && this.state.seat
+          ? { seat: this.state.seat.objectId }
+          : {}),
         ...(this.state.held ? { object: this.state.held.objectId } : {}),
       });
     } catch (error) {
@@ -907,7 +996,12 @@ export class SceneActionExecutor {
   private cancelStream(stream: RunningStream): void {
     if (stream.cancelled) return;
     stream.cancelled = true;
-    this.tr('stream.cancel', () => ({ streamId: stream.id, label: stream.planned.label, enqueued: stream.enqueued, generationEnded: stream.generationEnded }));
+    this.tr('stream.cancel', () => ({
+      streamId: stream.id,
+      label: stream.planned.label,
+      enqueued: stream.enqueued,
+      generationEnded: stream.generationEnded,
+    }));
     if (!stream.generationEnded) {
       try {
         this.bridge?.cancelMotion?.(stream.id);

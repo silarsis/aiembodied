@@ -8,6 +8,7 @@ import {
   VRMHumanBoneList,
   type VRMExpressionManager,
 } from '@pixiv/three-vrm';
+import { VRMLookAtQuaternionProxy } from '@pixiv/three-vrm-animation';
 import { measureRestSkeleton, setAvatarRestSkeleton } from './rest-skeleton.js';
 import type { AvatarRestSkeleton } from './types.js';
 import type {
@@ -21,6 +22,7 @@ import type {
 import { LIVE_MOTION_SOURCE } from './live-motion.js';
 import { pinHipsHorizontal } from './hips-pinning.js';
 import { JumpDetector } from '../rooms/jump-detector.js';
+import { JointLimits } from './joint-limits.js';
 import { PoseBlend } from './pose-blend.js';
 import type { VisemeFrame } from '../audio/viseme-driver.js';
 import { createClipFromVrma, createMixerForVrm } from './animations/index.js';
@@ -108,9 +110,15 @@ export interface AvatarActorLoadOptions {
    * Called once the model is normalised and posed, before it is added to the scene, with the bounds of
    * its renderable meshes (null when it has none). The scene uses it to frame the camera.
    */
-  onBounds?: (bounds: { box: THREE.Box3; size: THREE.Vector3; center: THREE.Vector3 } | null) => void;
+  onBounds?: (
+    bounds: { box: THREE.Box3; size: THREE.Vector3; center: THREE.Vector3 } | null,
+  ) => void;
   /** Called right after the model is added to the scene (room controllers attach the body here). */
-  onAttached?: (attached: { actor: AvatarActor; vrm: VRM; restSkeleton: AvatarRestSkeleton | null }) => void;
+  onAttached?: (attached: {
+    actor: AvatarActor;
+    vrm: VRM;
+    restSkeleton: AvatarRestSkeleton | null;
+  }) => void;
 }
 
 export interface AvatarActorUnloadOptions {
@@ -142,6 +150,7 @@ export class AvatarActor {
 
   private readonly hasRoom: () => boolean;
   private vrm: VRM | null = null;
+  private limits: JointLimits | null = null;
   private parent: THREE.Object3D | null = null;
   private restSkeleton: AvatarRestSkeleton | null = null;
   private mixer: THREE.AnimationMixer | null = null;
@@ -271,8 +280,8 @@ export class AvatarActor {
     if (typeof VRMUtils.removeUnnecessaryVertices === 'function') {
       VRMUtils.removeUnnecessaryVertices(vrm.scene);
     }
-    if (typeof VRMUtils.removeUnnecessaryJoints === 'function') {
-      VRMUtils.removeUnnecessaryJoints(vrm.scene);
+    if (typeof VRMUtils.combineSkeletons === 'function') {
+      VRMUtils.combineSkeletons(vrm.scene);
     }
     if (typeof VRMUtils.rotateVRM0 === 'function') {
       VRMUtils.rotateVRM0(vrm);
@@ -283,6 +292,13 @@ export class AvatarActor {
     vrm.scene.traverse((object: THREE.Object3D) => {
       object.frustumCulled = false;
     });
+
+    // createVRMAnimationClip looks for this proxy to drive the eyes; adding it here stops it warning.
+    if (vrm.lookAt) {
+      const lookAtProxy = new VRMLookAtQuaternionProxy(vrm.lookAt);
+      lookAtProxy.name = 'VRMLookAtQuaternionProxy';
+      vrm.scene.add(lookAtProxy);
+    }
 
     vrm.scene.rotation.y = vrm.meta?.metaVersion === '1' ? 0 : Math.PI;
     vrm.scene.updateWorldMatrix(true, true);
@@ -315,24 +331,24 @@ export class AvatarActor {
       hiddenMeshes,
       bounds: renderableBounds
         ? {
-          size: {
-            x: Number(renderableBounds.size.x.toFixed(3)),
-            y: Number(renderableBounds.size.y.toFixed(3)),
-            z: Number(renderableBounds.size.z.toFixed(3)),
-          },
-          center: {
-            x: Number(renderableBounds.center.x.toFixed(3)),
-            y: Number(renderableBounds.center.y.toFixed(3)),
-            z: Number(renderableBounds.center.z.toFixed(3)),
-          },
-        }
+            size: {
+              x: Number(renderableBounds.size.x.toFixed(3)),
+              y: Number(renderableBounds.size.y.toFixed(3)),
+              z: Number(renderableBounds.size.z.toFixed(3)),
+            },
+            center: {
+              x: Number(renderableBounds.center.x.toFixed(3)),
+              y: Number(renderableBounds.center.y.toFixed(3)),
+              z: Number(renderableBounds.center.z.toFixed(3)),
+            },
+          }
         : null,
       head: headBounds
         ? {
-          widthCm: Number((headBounds.width * 100).toFixed(1)),
-          heightCm: Number((headBounds.height * 100).toFixed(1)),
-          depthCm: Number((headBounds.depth * 100).toFixed(1)),
-        }
+            widthCm: Number((headBounds.width * 100).toFixed(1)),
+            heightCm: Number((headBounds.height * 100).toFixed(1)),
+            depthCm: Number((headBounds.depth * 100).toFixed(1)),
+          }
         : null,
     };
     console.info('[vrm-avatar-renderer] VRM scene metrics', JSON.stringify(metricsPayload));
@@ -340,6 +356,7 @@ export class AvatarActor {
     parent.add(vrm.scene);
     this.parent = parent;
     this.vrm = vrm;
+    this.limits = new JointLimits(vrm.humanoid, vrm.meta?.metaVersion === '0');
     this.restSkeleton = restSkeleton;
     this.baseX = vrm.scene.position.x;
     this.baseZ = vrm.scene.position.z;
@@ -408,6 +425,7 @@ export class AvatarActor {
     }
     disposeVrm(this.vrm);
     this.vrm = null;
+    this.limits = null;
     this.restSkeleton = null;
     options.onDetach?.();
     this.jumpDetector.track(null, null, []);
@@ -453,6 +471,7 @@ export class AvatarActor {
     this.waveAction = null;
     this.expressionManager = null;
     this.vrm = null;
+    this.limits = null;
     this.parent = null;
     this.restSkeleton = null;
     setAvatarRestSkeleton(null, this.id);
@@ -504,6 +523,7 @@ export class AvatarActor {
       manager.update();
     }
 
+    this.limits?.restore();
     for (const stopHandedOver of this.handedOver.splice(0)) stopHandedOver();
     this.mixer?.update(delta);
     hooks.afterMixer?.();
@@ -518,6 +538,7 @@ export class AvatarActor {
     this.idleScheduler?.update(delta);
     this.poseBlend.apply(delta);
     hooks.beforeVrmUpdate?.();
+    this.limits?.apply();
     this.vrm?.update(delta);
   }
 
@@ -634,7 +655,9 @@ export class AvatarActor {
           }
           const result = await loadVrmaAnimation(binary);
           if (!result) {
-            console.warn('[vrm-avatar-renderer] streamed VRMA clip contained no animation', { slug });
+            console.warn('[vrm-avatar-renderer] streamed VRMA clip contained no animation', {
+              slug,
+            });
             return;
           }
           const clip = createClipFromVrma(vrm, result.animation, slug);
@@ -680,7 +703,11 @@ export class AvatarActor {
   /** Ease the body from its current bones into `pose` with a generated transition clip. */
   transitionToPose(
     pose: VRMPoseData,
-    options: { source?: string; transitionDuration?: number; transitionConfig?: PoseTransitionConfig } = {},
+    options: {
+      source?: string;
+      transitionDuration?: number;
+      transitionConfig?: PoseTransitionConfig;
+    } = {},
   ): void {
     if (this.activeAnimation?.held) {
       // Seated: a pose would stand the avatar up out of the chair.
@@ -690,7 +717,9 @@ export class AvatarActor {
     const vrm = this.vrm;
     const mixer = this.mixer;
     if (!vrm?.humanoid || !mixer) {
-      console.warn('[vrm-avatar-renderer] VRM humanoid or mixer not available for pose application');
+      console.warn(
+        '[vrm-avatar-renderer] VRM humanoid or mixer not available for pose application',
+      );
       return;
     }
 
@@ -710,7 +739,13 @@ export class AvatarActor {
 
       // Create transition clip from captured pose to target pose
       const duration = options.transitionDuration ?? DEFAULT_POSE_TRANSITION_DURATION;
-      const transitionResult = createPoseTransitionClip(vrm, pose, duration, capturedPose, options.transitionConfig);
+      const transitionResult = createPoseTransitionClip(
+        vrm,
+        pose,
+        duration,
+        capturedPose,
+        options.transitionConfig,
+      );
 
       if (!transitionResult) {
         console.warn('[vrm-avatar-renderer] Could not create pose transition clip');
@@ -744,18 +779,24 @@ export class AvatarActor {
         // Apply facial expressions when transition completes
         if (poseExpressions && vrm.expressionManager) {
           applyPoseExpressions(vrm, poseExpressions);
-          console.info('[vrm-avatar-renderer] Applied pose expressions:', JSON.stringify({
-            presets: poseExpressions.presets ? Object.keys(poseExpressions.presets) : [],
-          }));
+          console.info(
+            '[vrm-avatar-renderer] Applied pose expressions:',
+            JSON.stringify({
+              presets: poseExpressions.presets ? Object.keys(poseExpressions.presets) : [],
+            }),
+          );
         }
 
         // Resume idle animations (breathing, micro-movements) on top of the pose
         // This allows the static pose to still have natural breathing applied
         this.releaseIdleSuspension();
 
-        console.info('[vrm-avatar-renderer] Pose transition completed:', JSON.stringify({
-          source: options.source,
-        }));
+        console.info(
+          '[vrm-avatar-renderer] Pose transition completed:',
+          JSON.stringify({
+            source: options.source,
+          }),
+        );
       };
 
       this.activeAnimation = {
@@ -774,12 +815,15 @@ export class AvatarActor {
       mixer.addEventListener('finished', handleFinished);
       action.play();
 
-      console.info('[vrm-avatar-renderer] Started smooth pose transition:', JSON.stringify({
-        source: options.source,
-        boneCount: targetBoneNames.length,
-        duration,
-        hasExpressions: !!poseExpressions,
-      }));
+      console.info(
+        '[vrm-avatar-renderer] Started smooth pose transition:',
+        JSON.stringify({
+          source: options.source,
+          boneCount: targetBoneNames.length,
+          duration,
+          hasExpressions: !!poseExpressions,
+        }),
+      );
     } catch (error) {
       console.error('[vrm-avatar-renderer] Failed to apply pose transition', error);
       this.releaseIdleSuspension();
@@ -847,7 +891,10 @@ export class AvatarActor {
       try {
         action.stop();
       } catch (stopError) {
-        console.warn('[vrm-avatar-renderer] failed to stop wave animation after completion', stopError);
+        console.warn(
+          '[vrm-avatar-renderer] failed to stop wave animation after completion',
+          stopError,
+        );
       }
     };
 
@@ -947,7 +994,9 @@ export class AvatarActor {
 
     const clipData = this.clipRegistry.get(next.slug);
     if (!clipData) {
-      console.warn('[vrm-avatar-renderer] requested animation clip is unavailable', { slug: next.slug });
+      console.warn('[vrm-avatar-renderer] requested animation clip is unavailable', {
+        slug: next.slug,
+      });
       this.playNextQueuedAnimation();
       return;
     }
@@ -1027,7 +1076,9 @@ export class AvatarActor {
         const vrm = this.vrm;
         if (vrm?.humanoid) {
           this.poseBlend.capture(
-            VRMHumanBoneList.filter((bone) => bone !== 'hips').map((bone) => vrm.humanoid.getNormalizedBoneNode(bone)),
+            VRMHumanBoneList.filter((bone) => bone !== 'hips').map((bone) =>
+              vrm.humanoid.getNormalizedBoneNode(bone),
+            ),
             MOTION_RELEASE_BLEND_SECONDS,
           );
         }

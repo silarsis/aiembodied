@@ -21,7 +21,13 @@ type Tool = { name: string; description?: string; inputSchema: unknown };
 // What each fake client does. Tests change these before connecting.
 const state = vi.hoisted(() => ({
   tools: [] as Tool[],
-  clients: [] as Array<{ url: string; auth: any; disconnect: any; callTool: any; closed?: () => void }>,
+  clients: [] as Array<{
+    url: string;
+    auth: any;
+    disconnect: any;
+    callTool: any;
+    closed?: () => void;
+  }>,
   httpConnect: null as null | ((auth: any) => Promise<void>),
   stdioConnect: null as null | (() => Promise<void>),
   finishAuth: null as null | ((code: string) => Promise<void>),
@@ -64,8 +70,8 @@ vi.mock('../../src/mcp/clients/http-client.js', () => ({
   }),
 }));
 vi.mock('../../src/mcp/encryption.js', () => ({
-  encryptToken: vi.fn((token: string) => `encrypted:${token}`),
-  decryptToken: vi.fn((encrypted: string) => encrypted.replace('encrypted:', '')),
+  encryptToken: vi.fn(async (token: string) => `encrypted:${token}`),
+  decryptToken: vi.fn(async (encrypted: string) => encrypted.replace('encrypted:', '')),
 }));
 
 const SCHEMA = `
@@ -74,7 +80,7 @@ const SCHEMA = `
     sse_url TEXT, sse_auth_header TEXT, sse_auth_token_encrypted TEXT,
     stdio_command TEXT, stdio_args_json TEXT, stdio_env_json_encrypted TEXT,
     http_url TEXT, http_auth_header TEXT, http_auth_token_encrypted TEXT,
-    oauth INTEGER NOT NULL DEFAULT 0, oauth_scope TEXT,
+    oauth INTEGER NOT NULL DEFAULT 0, oauth_scope TEXT, token_from_model_server TEXT,
     enabled INTEGER DEFAULT 1, auto_start INTEGER DEFAULT 0,
     connection_status TEXT DEFAULT 'disconnected', last_error TEXT,
     tools_discovered INTEGER DEFAULT 0, last_connected_at INTEGER,
@@ -92,7 +98,11 @@ const SCHEMA = `
   );
 `;
 
-const tool = (name: string): Tool => ({ name, description: `the ${name} tool`, inputSchema: { type: 'object', properties: {} } });
+const tool = (name: string): Tool => ({
+  name,
+  description: `the ${name} tool`,
+  inputSchema: { type: 'object', properties: {} },
+});
 
 function freePort(): Promise<number> {
   return new Promise((resolve) => {
@@ -125,7 +135,11 @@ describe('MCPManager (stdio, http, OAuth)', () => {
     openExternal.mockResolvedValue(undefined);
     port = await freePort();
     registry = new ToolRegistry();
-    manager = new MCPManager(db, registry, { openExternal, oauthCallbackPort: port, oauthTimeoutMs: 2000 });
+    manager = new MCPManager(db, registry, {
+      openExternal,
+      oauthCallbackPort: port,
+      oauthTimeoutMs: 2000,
+    });
   });
 
   afterEach(() => {
@@ -134,7 +148,13 @@ describe('MCPManager (stdio, http, OAuth)', () => {
   });
 
   const addSse = (name: string) =>
-    manager.addServer({ name, transportType: 'sse', sseUrl: `https://${name.replace(/\W/g, '')}.example/sse`, enabled: true, autoStart: false });
+    manager.addServer({
+      name,
+      transportType: 'sse',
+      sseUrl: `https://${name.replace(/\W/g, '')}.example/sse`,
+      enabled: true,
+      autoStart: false,
+    });
 
   describe('tool names for the assistant', () => {
     it('replaces invalid characters and still calls the server with the original name', async () => {
@@ -149,19 +169,31 @@ describe('MCPManager (stdio, http, OAuth)', () => {
 
       await registry.execute(registered[0].id, { q: 1 });
       expect(state.clients[0].callTool).toHaveBeenCalledWith('search.papers v2', { q: 1 });
-      expect(manager.listTools(server.id)[0]).toMatchObject({ toolName: 'search.papers v2', llmName: 'search_papers_v2' });
+      expect(manager.listTools(server.id)[0]).toMatchObject({
+        toolName: 'search.papers v2',
+        llmName: 'search_papers_v2',
+      });
     });
 
     it('prefixes with the server name when a built-in tool has the same name', async () => {
       registry.register({
-        id: 'builtin:web_search', serverId: 'builtin', toolName: 'web_search', description: '', inputSchema: {},
-        enabled: true, confirmationLevel: 'none', execute: async () => null,
+        id: 'builtin:web_search',
+        serverId: 'builtin',
+        toolName: 'web_search',
+        description: '',
+        inputSchema: {},
+        enabled: true,
+        confirmationLevel: 'none',
+        execute: async () => null,
       });
       state.tools = [tool('web_search')];
       const server = await addSse('DAIR Academy');
       await manager.connectServer(server.id);
 
-      const names = registry.list().map((t) => t.toolName).sort();
+      const names = registry
+        .list()
+        .map((t) => t.toolName)
+        .sort();
       expect(names).toEqual(['dair_academy__web_search', 'web_search']);
     });
 
@@ -171,7 +203,12 @@ describe('MCPManager (stdio, http, OAuth)', () => {
       const second = await addSse('Second');
       await manager.connectServer(first.id);
       await manager.connectServer(second.id);
-      expect(registry.list().map((t) => t.toolName).sort()).toEqual(['search_papers', 'second__search_papers']);
+      expect(
+        registry
+          .list()
+          .map((t) => t.toolName)
+          .sort(),
+      ).toEqual(['search_papers', 'second__search_papers']);
 
       const long = 'x'.repeat(80);
       state.tools = [tool(long)];
@@ -189,7 +226,12 @@ describe('MCPManager (stdio, http, OAuth)', () => {
       await manager.connectServer(first.id);
       await manager.connectServer(second.id);
       await manager.connectServer(second.id);
-      expect(registry.list().map((t) => t.toolName).sort()).toEqual(['search_papers', 'second__search_papers']);
+      expect(
+        registry
+          .list()
+          .map((t) => t.toolName)
+          .sort(),
+      ).toEqual(['search_papers', 'second__search_papers']);
     });
   });
 
@@ -212,15 +254,20 @@ describe('MCPManager (stdio, http, OAuth)', () => {
         throw new UnauthorizedError();
       };
       const server = await manager.addServer({
-        name: 'Papers', transportType: 'http', httpUrl: 'https://papers.example/mcp', oauth: true, oauthScope: 'papers:read',
-        enabled: true, autoStart: true,
+        name: 'Papers',
+        transportType: 'http',
+        httpUrl: 'https://papers.example/mcp',
+        oauth: true,
+        oauthScope: 'papers:read',
+        enabled: true,
+        autoStart: true,
       });
       const events: unknown[] = [];
       manager.on('server-status-changed', (e) => events.push(e));
 
       await manager.initialize(); // auto-start at launch
 
-      const after = manager.listServers().find((s) => s.id === server.id);
+      const after = (await manager.listServers()).find((s) => s.id === server.id);
       expect(after?.connectionStatus).toBe('needs-sign-in');
       expect(after?.lastError).toMatch(/Sign-in needed/);
       expect(openExternal).not.toHaveBeenCalled();
@@ -232,12 +279,17 @@ describe('MCPManager (stdio, http, OAuth)', () => {
         throw new Error('spawn nope ENOENT');
       };
       const server = await manager.addServer({
-        name: 'Prog', transportType: 'stdio', stdioCommand: 'nope', stdioArgs: [], enabled: true, autoStart: false,
+        name: 'Prog',
+        transportType: 'stdio',
+        stdioCommand: 'nope',
+        stdioArgs: [],
+        enabled: true,
+        autoStart: false,
       });
       const result = await manager.connectServer(server.id);
       expect(result).toEqual({ success: false, error: 'spawn nope ENOENT' });
       expect(state.clients[0].disconnect).toHaveBeenCalled();
-      expect(manager.listServers()[0].connectionStatus).toBe('error');
+      expect((await manager.listServers())[0].connectionStatus).toBe('error');
     });
   });
 
@@ -245,7 +297,11 @@ describe('MCPManager (stdio, http, OAuth)', () => {
     it('unregisters the tools, records an error and emits a status event', async () => {
       state.tools = [tool('a'), tool('b')];
       const server = await manager.addServer({
-        name: 'Prog', transportType: 'stdio', stdioCommand: 'prog', enabled: true, autoStart: false,
+        name: 'Prog',
+        transportType: 'stdio',
+        stdioCommand: 'prog',
+        enabled: true,
+        autoStart: false,
       });
       await manager.connectServer(server.id);
       expect(registry.list()).toHaveLength(2);
@@ -255,7 +311,7 @@ describe('MCPManager (stdio, http, OAuth)', () => {
       state.clients[0].closed?.();
 
       expect(registry.list()).toHaveLength(0);
-      const after = manager.listServers()[0];
+      const after = (await manager.listServers())[0];
       expect(after.connectionStatus).toBe('error');
       expect(after.lastError).toMatch(/closed unexpectedly/);
       expect(events).toContainEqual({ serverId: server.id, status: 'error' });
@@ -267,7 +323,7 @@ describe('MCPManager (stdio, http, OAuth)', () => {
       await manager.connectServer(server.id);
       await manager.disconnectServer(server.id);
       state.clients[0].closed?.();
-      expect(manager.listServers()[0].connectionStatus).toBe('disconnected');
+      expect((await manager.listServers())[0].connectionStatus).toBe('disconnected');
     });
   });
 
@@ -291,10 +347,15 @@ describe('MCPManager (stdio, http, OAuth)', () => {
       const first = await manager.addPreset(DAIR_ACADEMY_PAPERS_PRESET_ID);
       const second = await manager.addPreset(DAIR_ACADEMY_PAPERS_PRESET_ID);
       expect(second.id).toBe(first.id);
-      expect(manager.listServers()).toHaveLength(1);
+      expect(await manager.listServers()).toHaveLength(1);
       expect(first).toMatchObject({
-        name: 'DAIR Academy papers', transportType: 'http', httpUrl: 'https://academy.dair.ai/api/mcp',
-        oauth: true, oauthScope: 'papers:read', enabled: true, autoStart: true,
+        name: 'DAIR Academy papers',
+        transportType: 'http',
+        httpUrl: 'https://academy.dair.ai/api/mcp',
+        oauth: true,
+        oauthScope: 'papers:read',
+        enabled: true,
+        autoStart: true,
       });
     });
 
@@ -306,8 +367,13 @@ describe('MCPManager (stdio, http, OAuth)', () => {
   describe('sign in and out', () => {
     async function addOauthServer() {
       return manager.addServer({
-        name: 'Papers', transportType: 'http', httpUrl: 'https://papers.example/mcp', oauth: true, oauthScope: 'papers:read',
-        enabled: true, autoStart: false,
+        name: 'Papers',
+        transportType: 'http',
+        httpUrl: 'https://papers.example/mcp',
+        oauth: true,
+        oauthScope: 'papers:read',
+        enabled: true,
+        autoStart: false,
       });
     }
 
@@ -318,7 +384,9 @@ describe('MCPManager (stdio, http, OAuth)', () => {
         if (signedIn) return;
         // Like the SDK: make a state, send the person to the browser, fail until they come back.
         const stateValue = await auth.authProvider.state();
-        await auth.authProvider.redirectToAuthorization(new URL(`https://auth.example/authorize?state=${stateValue}`));
+        await auth.authProvider.redirectToAuthorization(
+          new URL(`https://auth.example/authorize?state=${stateValue}`),
+        );
         throw new UnauthorizedError();
       };
       state.finishAuth = async (code) => {
@@ -336,7 +404,7 @@ describe('MCPManager (stdio, http, OAuth)', () => {
 
       expect(result).toEqual({ success: true, toolsDiscovered: 1 });
       expect(openExternal).toHaveBeenCalledTimes(1);
-      expect(manager.listServers()[0].connectionStatus).toBe('connected');
+      expect((await manager.listServers())[0].connectionStatus).toBe('connected');
       expect(registry.list()).toHaveLength(1);
     });
 
@@ -346,14 +414,18 @@ describe('MCPManager (stdio, http, OAuth)', () => {
         await auth.authProvider.redirectToAuthorization(new URL('https://auth.example/authorize'));
         throw new UnauthorizedError();
       };
-      manager = new MCPManager(db, registry, { openExternal, oauthCallbackPort: port, oauthTimeoutMs: 50 });
+      manager = new MCPManager(db, registry, {
+        openExternal,
+        oauthCallbackPort: port,
+        oauthTimeoutMs: 50,
+      });
       const server = await addOauthServer();
 
       const result = await manager.signIn(server.id);
 
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/timed out/);
-      expect(manager.listServers()[0].connectionStatus).toBe('needs-sign-in');
+      expect((await manager.listServers())[0].connectionStatus).toBe('needs-sign-in');
     });
 
     it('refuses to sign in to a server that does not use OAuth', async () => {
@@ -365,21 +437,24 @@ describe('MCPManager (stdio, http, OAuth)', () => {
       state.tools = [tool('a')];
       const server = await addOauthServer();
       const store = new McpOAuthStore(db);
-      store.saveClientInformation(server.id, { client_id: 'cid' });
-      store.saveTokens(server.id, { access_token: 'at', token_type: 'Bearer' });
+      await store.saveClientInformation(server.id, { client_id: 'cid' });
+      await store.saveTokens(server.id, { access_token: 'at', token_type: 'Bearer' });
       await manager.connectServer(server.id);
 
       await manager.signOut(server.id);
 
-      expect(store.getTokens(server.id)).toBeUndefined();
-      expect(store.getClientInformation(server.id)).toEqual({ client_id: 'cid' });
+      expect(await store.getTokens(server.id)).toBeUndefined();
+      expect(await store.getClientInformation(server.id)).toEqual({ client_id: 'cid' });
       expect(registry.list()).toHaveLength(0);
-      expect(manager.listServers()[0].connectionStatus).toBe('needs-sign-in');
+      expect((await manager.listServers())[0].connectionStatus).toBe('needs-sign-in');
     });
 
     it('deleting a server also deletes its sign-in data', async () => {
       const server = await addOauthServer();
-      new McpOAuthStore(db).saveTokens(server.id, { access_token: 'at', token_type: 'Bearer' });
+      await new McpOAuthStore(db).saveTokens(server.id, {
+        access_token: 'at',
+        token_type: 'Bearer',
+      });
       await manager.deleteServer(server.id);
       expect(db.prepare('SELECT COUNT(*) AS n FROM mcp_oauth').get()).toEqual({ n: 0 });
     });

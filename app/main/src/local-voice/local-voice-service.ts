@@ -6,13 +6,14 @@
  */
 import type { ChatMessage, LlmToolCall, LlmToolDefinition } from './local-llm-client.js';
 import type { ChatClient } from './voice-engines.js';
-import type { RegisteredTool, ToolRegistry } from '../tools/tool-registry.js';
+import type { RegisteredTool, ToolExecutionResult, ToolRegistry } from '../tools/tool-registry.js';
 import { describeOutcome, type ApprovalBroker } from '../tools/approvals.js';
 import type { VoiceStations } from '../stations/voice-stations.js';
 import type { StationUse } from '../stations/station-trips.js';
 import type { VoiceMemory } from '../memory-engine/voice-memory.js';
 import type { SpeechServiceClient } from './speech-service-client.js';
 import { stripAvatarTags } from './avatar-tags.js';
+import { RUNAWAY_FALLBACK_LINE, isRunawayOutput } from './runaway.js';
 import {
   KokoroTts,
   SpeechServiceStt,
@@ -26,14 +27,15 @@ import type {
   LocalVoiceStatus,
   LocalVoiceSystemStatus,
   LocalVoiceTranscribeResult,
-} from './types.js';
+} from '../shared/local-voice/types.js';
 
 type Logger = Pick<Console, 'info' | 'warn' | 'error' | 'debug'>;
 
 export const SPOKEN_REPLY_GUIDANCE =
   'You are talking out loud: everything you write is spoken by a text-to-speech voice. ' +
   'Answer in one to three short sentences unless asked for more. Use plain spoken English, ' +
-  'with no markdown, lists, headings, emoji or URLs.';
+  'with no markdown, lists, headings, emoji or URLs. Tags in curly braces that your instructions describe, ' +
+  'such as {move:...} or {sit:...}, are fine: they are taken out before speaking.';
 
 export const TOOL_GUIDANCE =
   'You can call tools. Use one when it would give a better answer than memory, such as web_search ' +
@@ -43,6 +45,8 @@ export const TOOL_GUIDANCE =
 /** Model rounds per turn; the last one is offered no tools, so it has to answer. */
 const MAX_TOOL_ROUNDS = 3;
 const MAX_TOOL_RESULT_CHARS = 4000;
+/** Characters of a tool call's arguments written to the log. */
+const TOOL_LOG_ARGS_CHARS = 300;
 const DEFAULT_SPOKEN_NOTICE = 'One moment.';
 /** Updates that arrive within this long of each other become one system turn. */
 export const SYSTEM_COALESCE_MS = 5000;
@@ -205,7 +209,10 @@ export class LocalVoiceService {
   }
 
   async status(): Promise<LocalVoiceStatus> {
-    const [llmAvailable, speech] = await Promise.all([this.llm.isAvailable(), this.speech.health()]);
+    const [llmAvailable, speech] = await Promise.all([
+      this.llm.isAvailable(),
+      this.speech.health(),
+    ]);
     const stt = await this.stt.status(speech);
     return {
       llm: {
@@ -249,7 +256,12 @@ export class LocalVoiceService {
   notify(text: string, options: { urgent?: boolean; source?: string } = {}): void {
     const note = text.trim();
     if (!note) return;
-    this.notes.push({ text: note, urgent: options.urgent === true, at: this.now(), source: options.source?.trim() || DEFAULT_NOTE_SOURCE });
+    this.notes.push({
+      text: note,
+      urgent: options.urgent === true,
+      at: this.now(),
+      source: options.source?.trim() || DEFAULT_NOTE_SOURCE,
+    });
     this.scheduleSystemReady();
   }
 
@@ -349,7 +361,11 @@ export class LocalVoiceService {
   }
 
   /** Say one line out loud without asking the model: speech only, sent as a 'sentence' event of the request that is about to be answered. */
-  async speakOnly(requestId: string, text: string, emit: (event: LocalVoiceEvent) => void): Promise<void> {
+  async speakOnly(
+    requestId: string,
+    text: string,
+    emit: (event: LocalVoiceEvent) => void,
+  ): Promise<void> {
     const spoken = toSpeakableText(text);
     if (!spoken) return;
     try {
@@ -357,7 +373,9 @@ export class LocalVoiceService {
       const wav = await this.tts.synthesize(spoken, voice ? { voice } : {});
       emit({ requestId, type: 'sentence', index: 0, text, wav });
     } catch (error) {
-      this.logger?.warn('Local voice: could not speak the holding line', { message: error instanceof Error ? error.message : String(error) });
+      this.logger?.warn('Local voice: could not speak the holding line', {
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -382,7 +400,15 @@ export class LocalVoiceService {
       inputText = taken.text;
     }
     try {
-      return await this.runTurn(request, emit, { requestId, preview, system, silent, inputText, systemNote, restoreNotes });
+      return await this.runTurn(request, emit, {
+        requestId,
+        preview,
+        system,
+        silent,
+        inputText,
+        systemNote,
+        restoreNotes,
+      });
     } catch (error) {
       restoreNotes?.();
       throw error;
@@ -392,7 +418,15 @@ export class LocalVoiceService {
   private async runTurn(
     request: LocalVoiceRespondRequest,
     emit: (event: LocalVoiceEvent) => void,
-    turn: { requestId: string; preview: boolean; system: boolean; silent?: boolean; inputText: string; systemNote?: string; restoreNotes?: () => void },
+    turn: {
+      requestId: string;
+      preview: boolean;
+      system: boolean;
+      silent?: boolean;
+      inputText: string;
+      systemNote?: string;
+      restoreNotes?: () => void;
+    },
   ): Promise<LocalVoiceRespondResult> {
     const { requestId, preview, system, inputText, systemNote, restoreNotes } = turn;
     // A silent turn runs the whole LLM turn (history, memory, tools) but makes no speech.
@@ -415,7 +449,9 @@ export class LocalVoiceService {
     // Both run at once and have their own time limits; neither throws.
     const [brief, recalled] = await Promise.all([
       this.brief === null && memory ? memory.brief() : Promise.resolve(preview ? null : this.brief),
-      system ? Promise.resolve(null) : (memory?.recall(inputText, this.recalledIds) ?? Promise.resolve(null)),
+      system
+        ? Promise.resolve(null)
+        : (memory?.recall(inputText, this.recalledIds) ?? Promise.resolve(null)),
     ]);
     if (signal.aborted) {
       memory?.activity?.(false);
@@ -427,7 +463,10 @@ export class LocalVoiceService {
     }
     if (recalled) {
       this.recalledIds.push(...recalled.ids);
-      this.logger?.info('Local voice: recalled memories', { requestId, count: recalled.ids.length });
+      this.logger?.info('Local voice: recalled memories', {
+        requestId,
+        count: recalled.ids.length,
+      });
     }
     // The recalled block rides in the user message (Qwen's template wants one system message,
     // first) and stays in the history as sent, so later turns keep the same prefix.
@@ -446,7 +485,10 @@ export class LocalVoiceService {
       const outcome = await this.approvals.resolveSpoken(inputText).catch(() => null);
       if (outcome) {
         userContent = `${userContent}\n\n[Approval handled: ${describeOutcome(outcome)} Tell Kevin in one short sentence.]`;
-        this.logger?.info('Local voice: spoken approval handled', { decision: outcome.decision, tool: outcome.approval.toolName });
+        this.logger?.info('Local voice: spoken approval handled', {
+          decision: outcome.decision,
+          tool: outcome.approval.toolName,
+        });
       }
     }
 
@@ -456,12 +498,23 @@ export class LocalVoiceService {
       // So the station notes can use room and object names; a failure only costs the note its names.
       await this.stations?.prepare().catch(() => undefined);
     }
-    const tools = (preview || request.noTools ? [] : (this.tools?.list() ?? [])).filter(
+    const allowed = (preview || request.noTools ? [] : (this.tools?.list() ?? [])).filter(
       (tool) =>
         tool.confirmationLevel === 'none' ||
         tool.confirmationLevel === 'notify' ||
         (tool.confirmationLevel === 'confirm' && this.approvals !== undefined),
     );
+    // A reading station's tools are offered as one lookup tool ("go_to_bookshelf"); the rest as they are.
+    const tools = this.stations?.offer?.(allowed) ?? allowed;
+    if (!preview && !request.noTools) {
+      // For diagnosing a model that never calls a tool: what exactly was it offered?
+      this.logger?.info('Local voice: tools offered', {
+        requestId,
+        avatarId: this.avatarId,
+        count: tools.length,
+        names: tools.map((tool) => tool.toolName),
+      });
+    }
     const systemPrompt = [
       request.instructions?.trim(),
       SPOKEN_REPLY_GUIDANCE,
@@ -478,7 +531,9 @@ export class LocalVoiceService {
     ];
 
     const { llm, tts } = this;
-    const voice = silent ? undefined : await Promise.resolve(this.voiceFor?.()).catch(() => undefined);
+    const voice = silent
+      ? undefined
+      : await Promise.resolve(this.voiceFor?.()).catch(() => undefined);
     const splitter = new SentenceSplitter();
     let index = 0;
     let speaking = Promise.resolve();
@@ -495,14 +550,20 @@ export class LocalVoiceService {
           return;
         }
         try {
-          const wav = spoken && !silent ? await tts.synthesize(spoken, { signal, ...(voice ? { voice } : {}) }) : new Uint8Array(0);
+          const wav =
+            spoken && !silent
+              ? await tts.synthesize(spoken, { signal, ...(voice ? { voice } : {}) })
+              : new Uint8Array(0);
           if (!signal.aborted) {
             emit({ requestId, type: 'sentence', index: sentenceIndex, text: sentence, wav });
           }
         } catch (error) {
           if (!signal.aborted) {
             const message = error instanceof Error ? error.message : String(error);
-            this.logger?.warn('Local voice: text-to-speech failed for a sentence', { message, sentence: spoken });
+            this.logger?.warn('Local voice: text-to-speech failed for a sentence', {
+              message,
+              sentence: spoken,
+            });
             emit({ requestId, type: 'error', message });
           }
         }
@@ -510,19 +571,43 @@ export class LocalVoiceService {
     };
 
     let cancelled = false;
+    // The model ran away in a loop ("2-2-2-2..."): the stream was stopped and a short line spoken instead.
+    let runaway = false;
     try {
       for (let round = 1; round <= MAX_TOOL_ROUNDS; round += 1) {
         const offered = round < MAX_TOOL_ROUNDS ? tools : [];
         const thinking = new ThinkFilter();
         let calls: LlmToolCall[] = [];
-        for await (const part of llm.streamChat(messages, { signal, tools: toToolDefinitions(offered, this.stations) })) {
+        for await (const part of llm.streamChat(messages, {
+          signal,
+          tools: toToolDefinitions(offered, this.stations),
+        })) {
           if (part.type === 'tool_calls') {
             calls = part.calls;
           } else {
-            for (const sentence of splitter.push(thinking.push(part.text))) {
+            const delta = thinking.push(part.text);
+            if (isRunawayOutput(thinking.visible)) {
+              runaway = true;
+              break;
+            }
+            for (const sentence of splitter.push(delta)) {
               speak(sentence);
             }
           }
+        }
+        if (runaway) {
+          // Nothing of this round is spoken or kept, and no tool call from it is run.
+          this.logger?.warn('Local voice: runaway output stopped', {
+            requestId,
+            avatarId: this.avatarId,
+            round,
+            chars: thinking.visible.length,
+            sample: thinking.visible.slice(-40),
+          });
+          splitter.flush();
+          speak(RUNAWAY_FALLBACK_LINE);
+          reply = [reply, RUNAWAY_FALLBACK_LINE].filter(Boolean).join(' ');
+          break;
         }
         const rest = splitter.flush();
         if (rest) {
@@ -555,7 +640,14 @@ export class LocalVoiceService {
           })),
         });
         for (const call of calls) {
-          const content = await this.runTool(requestId, findTool(offered, call.name), call, emit, signal);
+          const content = await this.runTool(
+            requestId,
+            findTool(offered, call.name),
+            call,
+            emit,
+            signal,
+            llm,
+          );
           signal.throwIfAborted();
           messages.push({ role: 'tool', tool_call_id: call.id, content });
         }
@@ -580,7 +672,11 @@ export class LocalVoiceService {
     cancelled ||= signal.aborted;
     if (cancelled) restoreNotes?.();
     if (preview) {
-      this.logger?.info('Local voice: preview finished', { requestId, cancelled, sentences: index });
+      this.logger?.info('Local voice: preview finished', {
+        requestId,
+        cancelled,
+        sentences: index,
+      });
       return { requestId, text: reply, cancelled };
     }
 
@@ -588,7 +684,8 @@ export class LocalVoiceService {
     // A system note is kept as a user-role message because Qwen's chat template allows a system
     // message only at the start; its marker says plainly that it did not come from Kevin.
     this.history.push({ role: 'user', content: userContent });
-    if (reply) {
+    // A runaway reply is not kept: it would be fed back to the model on the next turn.
+    if (reply && !runaway) {
       this.history.push({ role: 'assistant', content: reply });
     }
     this.history = this.history.slice(-this.maxHistoryMessages);
@@ -611,14 +708,17 @@ export class LocalVoiceService {
     call: LlmToolCall,
     emit: (event: LocalVoiceEvent) => void,
     signal: AbortSignal,
+    chat: ChatClient,
   ): Promise<string> {
+    const startedAt = this.now();
     let params: unknown;
     try {
       params = call.arguments.trim() ? (JSON.parse(call.arguments) as unknown) : {};
     } catch {
       params = undefined;
     }
-    const label = (params !== undefined && tool?.describeCall?.(params)) || call.arguments.slice(0, 80);
+    const label =
+      (params !== undefined && tool?.describeCall?.(params)) || call.arguments.slice(0, 80);
     const event = { requestId, type: 'tool' as const, callId: call.id, name: call.name, label };
     emit({ ...event, status: 'started' });
 
@@ -630,7 +730,9 @@ export class LocalVoiceService {
       try {
         trip = this.stations?.begin(this.avatarId, tool) ?? null;
       } catch (error) {
-        this.logger?.warn('Local voice: starting a station trip failed', { message: error instanceof Error ? error.message : String(error) });
+        this.logger?.warn('Local voice: starting a station trip failed', {
+          message: error instanceof Error ? error.message : String(error),
+        });
       }
     }
     try {
@@ -642,13 +744,33 @@ export class LocalVoiceService {
         // Not run: Kevin has to approve it first (the card, or a spoken yes).
         const approval = await this.approvals.request(tool, params);
         content = this.approvals.waitingMessage(approval);
-        this.logger?.info('Local voice: tool call waits for approval', { name: call.name, label, approvalId: approval.id });
+        this.logger?.info('Local voice: tool call waits for approval', {
+          name: call.name,
+          label,
+          approvalId: approval.id,
+        });
         emit({ ...event, status: 'done', detail: 'waiting for approval' });
       } else {
-        const result = await this.tools.execute(tool.id, params);
+        // A station lookup tool runs the focused loop with the station's tools; any other tool runs as itself.
+        const lookup = this.stations?.runLookup?.(this.avatarId, tool, params, { chat, signal });
+        const result = lookup
+          ? await lookup.then(
+              (data): ToolExecutionResult => ({
+                success: true,
+                data,
+                durationMs: this.now() - startedAt,
+              }),
+              // A cancelled turn is handled by the abort check after the call; anything else is a failed tool.
+              (error: unknown): ToolExecutionResult => ({
+                success: false,
+                error: error instanceof Error ? error.message : String(error),
+                durationMs: this.now() - startedAt,
+              }),
+            )
+          : await this.tools.execute(tool.id, params);
         if (result.success) {
-          content = typeof result.data === 'string' ? result.data : JSON.stringify(result.data ?? null);
-          this.logger?.info('Local voice: tool call finished', { name: call.name, label, durationMs: result.durationMs });
+          content =
+            typeof result.data === 'string' ? result.data : JSON.stringify(result.data ?? null);
           emit({ ...event, status: 'done', detail: `${result.durationMs} ms` });
         } else {
           failure = result.error ?? 'The tool failed.';
@@ -658,17 +780,42 @@ export class LocalVoiceService {
       if (trip) {
         // Hold the answer until the avatar is at the station (or back), at most the trip's own cap.
         await trip.settle(failure === null, signal).catch((error: unknown) => {
-          this.logger?.warn('Local voice: a station trip failed', { message: error instanceof Error ? error.message : String(error) });
+          this.logger?.warn('Local voice: a station trip failed', {
+            message: error instanceof Error ? error.message : String(error),
+          });
         });
       }
     }
-    this.reportToolResult(call.name, params ?? call.arguments, failure ?? content, failure === null);
+    this.reportToolResult(
+      call.name,
+      params ?? call.arguments,
+      failure ?? content,
+      failure === null,
+    );
+    // One line per call, whatever the tool: what the model asked for and how it went (arguments cut short).
+    const logged = {
+      requestId,
+      avatarId: this.avatarId,
+      name: call.name,
+      args:
+        call.arguments.length > TOOL_LOG_ARGS_CHARS
+          ? `${call.arguments.slice(0, TOOL_LOG_ARGS_CHARS)}…`
+          : call.arguments,
+      durationMs: this.now() - startedAt,
+      ok: failure === null,
+    };
     if (failure !== null) {
-      this.logger?.warn('Local voice: tool call failed', { name: call.name, label, message: failure });
+      this.logger?.warn('Local voice: tool call', { ...logged, error: failure.slice(0, 300) });
+    } else {
+      this.logger?.info('Local voice: tool call', { ...logged, resultLength: content.length });
+    }
+    if (failure !== null) {
       emit({ ...event, status: 'failed', detail: failure });
       return JSON.stringify({ error: failure });
     }
-    return content.length > MAX_TOOL_RESULT_CHARS ? `${content.slice(0, MAX_TOOL_RESULT_CHARS)}…` : content;
+    return content.length > MAX_TOOL_RESULT_CHARS
+      ? `${content.slice(0, MAX_TOOL_RESULT_CHARS)}…`
+      : content;
   }
 
   private reportToolResult(name: string, args: unknown, result: string, ok: boolean): void {
@@ -690,7 +837,11 @@ function toToolDefinitions(tools: RegisteredTool[], stations?: VoiceStations): L
   return tools.map((tool) => ({
     type: 'function',
     // The stored description stays as it is; the note about where the tool is kept is added for the model only.
-    function: { name: tool.toolName, description: tool.description + (stations?.descriptionNote(tool) ?? ''), parameters: tool.inputSchema },
+    function: {
+      name: tool.toolName,
+      description: tool.description + (stations?.descriptionNote(tool) ?? ''),
+      parameters: tool.inputSchema,
+    },
   }));
 }
 
@@ -770,7 +921,12 @@ function findCut(text: string): number {
         return i + 1;
       }
       const next = text[i + 1];
-      if ('.!?…'.includes(char) && next !== undefined && /\s/.test(next) && i + 1 >= MIN_SENTENCE_CHARS) {
+      if (
+        '.!?…'.includes(char) &&
+        next !== undefined &&
+        /\s/.test(next) &&
+        i + 1 >= MIN_SENTENCE_CHARS
+      ) {
         return i + 1;
       }
       if ((char === ',' || char === ';' || char === ':') && next !== undefined && /\s/.test(next)) {

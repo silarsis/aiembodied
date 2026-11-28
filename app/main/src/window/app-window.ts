@@ -6,7 +6,11 @@
  * - A satellite is a normal window that remembers where it was, and F11 toggles full screen.
  */
 import { BrowserWindow, type BrowserWindowConstructorOptions } from 'electron';
-import { RuntimeResourceNotFoundError, resolvePreloadScriptPath, resolveRendererEntryPoint } from '../runtime-paths.js';
+import {
+  RuntimeResourceNotFoundError,
+  resolvePreloadScriptPath,
+  resolveRendererEntryPoint,
+} from '../runtime-paths.js';
 import type { SatelliteSettingsStore, WindowBounds } from '../satellite/settings.js';
 
 export interface AppWindowOptions {
@@ -57,6 +61,9 @@ export function createAppWindow(options: AppWindowOptions): BrowserWindow {
     throw error;
   }
 
+  // Kiosk (no way out but Alt+F4) only for a dedicated appliance: AIEMBODIED_KIOSK=1 on a packaged build.
+  // Otherwise full screen, and Escape leaves it.
+  const kiosk = isProduction && process.env.AIEMBODIED_KIOSK === '1';
   const saved = satellite?.get().bounds ?? null;
   const placement: BrowserWindowConstructorOptions = satellite
     ? {
@@ -65,7 +72,7 @@ export function createAppWindow(options: AppWindowOptions): BrowserWindow {
         ...(saved?.x !== undefined && saved?.y !== undefined ? { x: saved.x, y: saved.y } : {}),
         fullscreen: saved?.fullScreen ?? false,
       }
-    : { width: 1920, height: 1080, kiosk: isProduction, fullscreen: !isProduction };
+    : { width: 1920, height: 1080, kiosk, fullscreen: !kiosk };
 
   const window = new BrowserWindow({
     ...placement,
@@ -84,7 +91,10 @@ export function createAppWindow(options: AppWindowOptions): BrowserWindow {
   // Harden renderer: disallow new windows and external navigation.
   try {
     const wc: unknown = window.webContents as unknown;
-    const anyWc = wc as { setWindowOpenHandler?: (handler: () => { action: 'deny' | 'allow' }) => void; on?: (event: string, listener: (...args: unknown[]) => void) => void };
+    const anyWc = wc as {
+      setWindowOpenHandler?: (handler: () => { action: 'deny' | 'allow' }) => void;
+      on?: (event: string, listener: (...args: unknown[]) => void) => void;
+    };
     if (typeof anyWc.setWindowOpenHandler === 'function') {
       anyWc.setWindowOpenHandler(() => {
         logger.warn('Blocked attempt to open a new window from renderer.');
@@ -113,7 +123,7 @@ export function createAppWindow(options: AppWindowOptions): BrowserWindow {
 
   if (satellite) {
     watchSatelliteWindow(window, satellite);
-  } else if (!isProduction) {
+  } else if (!kiosk) {
     window.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyDown' && input.key === 'Escape') {
         event.preventDefault();

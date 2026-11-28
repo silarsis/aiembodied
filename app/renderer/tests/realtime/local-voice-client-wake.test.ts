@@ -1,21 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFakeMicNode, fakeAudioWorklet, micNodeOf } from './fake-mic.js';
 import { LocalVoiceClient } from '../../src/realtime/local-voice-client.js';
 import type { LocalVoiceBridge } from '../../src/preload-api.js';
-import type { LocalVoiceEvent } from '../../../main/src/local-voice/types.js';
+import type { LocalVoiceEvent } from '../../../main/src/shared/local-voice/types.js';
 import type { VoiceActivity } from '../../src/realtime/voice-activity.js';
 
 const SAMPLE_RATE = 16000;
 const FRAME = 2048;
 const FRAME_MS = (FRAME / SAMPLE_RATE) * 1000;
 
-interface FakeProcessor {
-  onaudioprocess: ((event: { inputBuffer: { getChannelData: () => Float32Array } }) => void) | null;
-  connect: () => void;
-  disconnect: () => void;
-}
-
 function createFakeContext() {
-  const processor: FakeProcessor = { onaudioprocess: null, connect: vi.fn(), disconnect: vi.fn() };
+  const processor = createFakeMicNode();
   const node = () => ({ connect: vi.fn(), disconnect: vi.fn(), gain: { value: 1 } });
   const context = {
     sampleRate: SAMPLE_RATE,
@@ -24,11 +19,18 @@ function createFakeContext() {
     resume: vi.fn(async () => undefined),
     close: vi.fn(async () => undefined),
     createMediaStreamSource: vi.fn(node),
-    createScriptProcessor: vi.fn(() => processor),
+    audioWorklet: fakeAudioWorklet(),
+    micNode: processor,
     createGain: vi.fn(node),
     createMediaStreamDestination: vi.fn(() => ({ ...node(), stream: {} as MediaStream })),
     decodeAudioData: vi.fn(async () => ({ duration: 0.01 })),
-    createBufferSource: vi.fn(() => ({ ...node(), buffer: null, start: vi.fn(), stop: vi.fn(), onended: null })),
+    createBufferSource: vi.fn(() => ({
+      ...node(),
+      buffer: null,
+      start: vi.fn(),
+      stop: vi.fn(),
+      onended: null,
+    })),
   };
   return { context: context as unknown as AudioContext, processor };
 }
@@ -40,9 +42,16 @@ function createBridge(overrides: Partial<LocalVoiceBridge> = {}) {
       llm: { available: true, baseUrl: 'http://llm' },
       speech: { available: true, ready: true, error: null },
     })) as unknown as LocalVoiceBridge['getStatus'],
-    transcribe: vi.fn(async () => ({ text: 'Hey Jarvis, what time is it?' })) as unknown as LocalVoiceBridge['transcribe'],
+    transcribe: vi.fn(async () => ({
+      text: 'Hey Jarvis, what time is it?',
+    })) as unknown as LocalVoiceBridge['transcribe'],
     respond: vi.fn(async (request: { requestId: string }) => {
-      listener?.({ type: 'sentence', requestId: request.requestId, text: 'It is noon.', wav: new Uint8Array([1]) } as LocalVoiceEvent);
+      listener?.({
+        type: 'sentence',
+        requestId: request.requestId,
+        text: 'It is noon.',
+        wav: new Uint8Array([1]),
+      } as LocalVoiceEvent);
       return { text: 'It is noon.', cancelled: false };
     }) as unknown as LocalVoiceBridge['respond'],
     cancel: vi.fn(async () => undefined),
@@ -84,6 +93,7 @@ describe('LocalVoiceClient wake word', () => {
       getBridge: () => bridge,
       wakePhrase: 'Hey Jarvis',
       createAudioContext: () => context,
+      createMicCaptureNode: micNodeOf,
       now: () => now,
       callbacks: { onActivity: (next) => activity.push(next) },
     });
@@ -92,7 +102,7 @@ describe('LocalVoiceClient wake word', () => {
       for (let i = 0; i < frames; i += 1) {
         now += FRAME_MS;
         const samples = new Float32Array(FRAME).fill(loud ? 0.2 : 0);
-        processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => samples } });
+        processor.port.onmessage?.({ data: samples });
       }
     };
     return { client, bridge, speak, sizes, activity };
@@ -124,7 +134,10 @@ describe('LocalVoiceClient wake word', () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     expect(bridge.transcribe).not.toHaveBeenCalled();
-    expect(activity.at(-1)).toMatchObject({ phase: 'listening', detail: 'Wake word heard: say your request' });
+    expect(activity.at(-1)).toMatchObject({
+      phase: 'listening',
+      detail: 'Wake word heard: say your request',
+    });
   });
 
   it('ignores speech that ended before the wake word, then answers what follows it', async () => {
@@ -161,6 +174,8 @@ describe('LocalVoiceClient wake word', () => {
     speak(8, false);
     await vi.advanceTimersByTimeAsync(2000);
 
-    expect(bridge.respond).toHaveBeenCalledWith(expect.objectContaining({ text: 'what time is it?' }));
+    expect(bridge.respond).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'what time is it?' }),
+    );
   });
 });

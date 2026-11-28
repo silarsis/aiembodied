@@ -6,7 +6,7 @@ import DatabaseConstructor from 'better-sqlite3';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { MCPServerConfigInput } from '../../src/mcp/types.js';
+import type { MCPServerConfigInput } from '../../src/shared/mcp/types.js';
 
 // Mock the MCP clients
 vi.mock('../../src/mcp/clients/sse-client.js', () => ({
@@ -41,8 +41,8 @@ vi.mock('../../src/mcp/clients/stdio-client.js', () => ({
 }));
 
 vi.mock('../../src/mcp/encryption.js', () => ({
-  encryptToken: vi.fn((token: string) => `encrypted:${token}`),
-  decryptToken: vi.fn((encrypted: string) => encrypted.replace('encrypted:', '')),
+  encryptToken: vi.fn(async (token: string) => `encrypted:${token}`),
+  decryptToken: vi.fn(async (encrypted: string) => encrypted.replace('encrypted:', '')),
 }));
 
 describe('MCPManager', () => {
@@ -73,7 +73,7 @@ describe('MCPManager', () => {
         http_auth_header TEXT,
         http_auth_token_encrypted TEXT,
         oauth INTEGER NOT NULL DEFAULT 0,
-        oauth_scope TEXT,
+        oauth_scope TEXT, token_from_model_server TEXT,
         enabled INTEGER DEFAULT 1,
         auto_start INTEGER DEFAULT 0,
         connection_status TEXT DEFAULT 'disconnected',
@@ -237,9 +237,9 @@ describe('MCPManager', () => {
     });
 
     it('throws error when server not found', async () => {
-      await expect(
-        manager.updateServer('non-existent-id', { name: 'New Name' }),
-      ).rejects.toThrow('Server not found');
+      await expect(manager.updateServer('non-existent-id', { name: 'New Name' })).rejects.toThrow(
+        'Server not found',
+      );
     });
   });
 
@@ -255,7 +255,7 @@ describe('MCPManager', () => {
 
       await manager.deleteServer(server.id);
 
-      const servers = manager.listServers();
+      const servers = await manager.listServers();
       expect(servers.find((s) => s.id === server.id)).toBeUndefined();
     });
 
@@ -299,7 +299,7 @@ describe('MCPManager', () => {
       expect(result.success).toBe(true);
       expect(result.toolsDiscovered).toBe(1);
 
-      const updated = manager.listServers().find((s) => s.id === server.id);
+      const updated = (await manager.listServers()).find((s) => s.id === server.id);
       expect(updated?.connectionStatus).toBe('connected');
       expect(updated?.toolsDiscovered).toBe(1);
     });
@@ -383,7 +383,7 @@ describe('MCPManager', () => {
       expect(result.success).toBe(false);
       expect(result.error).toBe('Connection failed');
 
-      const updated = manager.listServers().find((s) => s.id === server.id);
+      const updated = (await manager.listServers()).find((s) => s.id === server.id);
       expect(updated?.connectionStatus).toBe('error');
       expect(updated?.lastError).toBe('Connection failed');
     });
@@ -404,7 +404,7 @@ describe('MCPManager', () => {
 
       await manager.disconnectServer(server.id);
 
-      const updated = manager.listServers().find((s) => s.id === server.id);
+      const updated = (await manager.listServers()).find((s) => s.id === server.id);
       expect(updated?.connectionStatus).toBe('disconnected');
       expect(toolRegistry.list().length).toBe(0);
     });
@@ -428,12 +428,12 @@ describe('MCPManager', () => {
         autoStart: false,
       });
 
-      const servers = manager.listServers();
+      const servers = await manager.listServers();
       expect(servers.length).toBe(2);
     });
 
-    it('returns empty array when no servers', () => {
-      const servers = manager.listServers();
+    it('returns empty array when no servers', async () => {
+      const servers = await manager.listServers();
       expect(servers).toEqual([]);
     });
   });
@@ -556,11 +556,17 @@ describe('MCPManager', () => {
     it("lets the person's choice win over the hint, and go back to the hint with null", async () => {
       const { server, tool } = await connected();
       await manager.updateToolPreferences(tool.id, { readOnly: false });
-      expect(manager.listTools(server.id)[0]).toMatchObject({ readOnly: false, readOnlyOverride: false });
+      expect(manager.listTools(server.id)[0]).toMatchObject({
+        readOnly: false,
+        readOnlyOverride: false,
+      });
       expect(toolRegistry.get(tool.id)?.readOnly).toBe(false);
 
       await manager.updateToolPreferences(tool.id, { readOnly: null });
-      expect(manager.listTools(server.id)[0]).toMatchObject({ readOnly: true, readOnlyOverride: null });
+      expect(manager.listTools(server.id)[0]).toMatchObject({
+        readOnly: true,
+        readOnlyOverride: null,
+      });
       expect(toolRegistry.get(tool.id)?.readOnly).toBe(true);
     });
 
@@ -593,7 +599,7 @@ describe('MCPManager', () => {
       const newManager = new MCPManager(db, new ToolRegistry());
       await newManager.initialize();
 
-      const servers = newManager.listServers();
+      const servers = await newManager.listServers();
       const autoStart = servers.find((s) => s.name === 'Auto Start Server');
       const manual = servers.find((s) => s.name === 'Manual Server');
 
@@ -618,7 +624,7 @@ describe('MCPManager', () => {
       expect(result.toolsDiscovered).toBe(1);
 
       // Verify server is still disconnected
-      const updated = manager.listServers().find((s) => s.id === server.id);
+      const updated = (await manager.listServers()).find((s) => s.id === server.id);
       expect(updated?.connectionStatus).toBe('disconnected');
     });
   });

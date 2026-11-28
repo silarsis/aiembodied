@@ -128,6 +128,17 @@ more depth and are linked where they apply.
   An avatar in another room goes to a place that shows the station's room, or
   next door as an errand, and comes back before it answers. See
   [features/stations.md](./features/stations.md).
+- **Done (2026-11-22):** a reading station is offered to the conversation as ONE
+  tool (`go_to_bookshelf`, argument `question`) instead of its 12 library tools,
+  because a 4B local model offered 20+ tools never called any. Running it walks
+  to the shelf and runs a short tool loop with only the library's tools.
+  `STATION_SINGLE_TOOL=0` brings the individual tools back.
+- **To do:** check on Kevin's PC that Gemma 4 E4B now calls `go_to_bookshelf`
+  (the log line `Local voice: tools offered` and `Local voice: tool call` show
+  it); if it still does not, route "papers/research" questions to the lookup
+  before the model (a Quick decision), or let the lookup use the stronger
+  model. Single tools for other multi-tool servers (web search plus fetch) and
+  a per-station choice in the 3D rooms tab are not done.
 - **To do:** more built-in stations (a desk for coding tools, a window for
   weather), a visible "reading" prop in the avatar's hands, avatar-side
   gestures that match the verb, and letting rooms made by the room builder
@@ -154,12 +165,15 @@ more depth and are linked where they apply.
 
 ### Timers, alarms, reminders, todos, weather, clocks, and a world tick
 
-- **Today:** none.
+- **Today:** agents now have reminders (`remind_me`), wake-ups (`wake_me_later`),
+  watches (`watch_for`), goals and intentions, and their own flows, run by Temporal
+  and the workflows service (see [features/agent-time.md](./features/agent-time.md)).
+  Reminders survive restarts. There are no timers or alarms for Kevin to set by
+  hand, no todos, weather or world clocks, and no widgets yet.
 - **Akari:** timers, alarms, reminders, todos, Pomodoro, weather and world
   clocks, each also shown as a widget.
 - **Dipal:** alarms, reminders and schedules, and reacts to time of day.
-- **To do:** built-in tools for all of these, stored in SQLite so they survive
-  restarts, plus widgets for the display modes. A regular tick (every minute or
+- **To do:** the rest of these (todos, weather, clocks), plus widgets for the display modes. A regular tick (every minute or
   so) gathers the world state: time, weather, due items, calendar, presence
   from the camera, Home Assistant state, and anything new from web search
   subscriptions. See [features/03-scheduled-actions.md](./features/03-scheduled-actions.md).
@@ -175,6 +189,12 @@ more depth and are linked where they apply.
   after a reconnect is not news). Echo decides to ignore, remember or say each
   one, and if the decide step fails the change is remembered, never spoken.
   Alarms are still spoken at once.
+- **Control through the home panel (2026-11-16):** Home Assistant's own MCP
+  Server integration can now be added from Tools / MCP (one ready-made server
+  per home in Models and servers) and is kept on the `home-panel` of the Studio
+  flat: changes walk to the panel, reads come from anywhere, locks and alarms
+  ask first. Not yet tested against a live Home Assistant. See
+  [features/stations.md](./features/stations.md).
 - **Akari:** Home Assistant is next on the roadmap, then HomeKit and Matter.
   Also drives GPIO, Arduino and ESP32 boards directly, with six safety checks,
   spoken confirmation for risky actions and a Stop All button.
@@ -186,7 +206,11 @@ more depth and are linked where they apply.
 
 ### Spontaneous reactions and speech
 
-- **Today:** a first version. A tick (every minute, `PROACTIVE_TICK_MS`; off
+- **Today:** with agent time on (the default), each avatar's life workflow
+  decides when to speak, read, sleep or come back from next door (see
+  [features/agent-time.md](./features/agent-time.md)); it can also mention a due
+  reminder. The older tick below is used with `AGENT_LIFE=0`.
+- **Older tick:** a first version. A tick (every minute, `PROACTIVE_TICK_MS`; off
   with `PROACTIVE_ENABLED=0`) greets Kevin when he comes back after 30 minutes
   or more away, or mentions things the inbox saved quietly since Echo last
   spoke. Hard rules run first (do-not-disturb, voice turn, recent speech,
@@ -196,7 +220,7 @@ more depth and are linked where they apply.
   callbacks.
 - **Dipal:** reacts to music and time of day, comforts you when you seem down,
   waves when you look at it.
-- **To do:** still missing: mention a due reminder, react to weather,
+- **To do:** still missing: react to weather,
   bring up a remembered anniversary. The appropriateness check is Laya
   (Quick decisions, see below). Small actions (a glance, a stretch) can happen without speech.
 

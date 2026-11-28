@@ -1,21 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFakeMicNode, fakeAudioWorklet, micNodeOf } from './fake-mic.js';
 import { LocalVoiceClient } from '../../src/realtime/local-voice-client.js';
 import type { LocalVoiceBridge } from '../../src/preload-api.js';
-import type { LocalVoiceEvent } from '../../../main/src/local-voice/types.js';
+import type { LocalVoiceEvent } from '../../../main/src/shared/local-voice/types.js';
 import type { VoiceActivity } from '../../src/realtime/voice-activity.js';
 
 const SAMPLE_RATE = 16000;
 const FRAME = 2048;
 const FRAME_MS = (FRAME / SAMPLE_RATE) * 1000;
 
-interface FakeProcessor {
-  onaudioprocess: ((event: { inputBuffer: { getChannelData: () => Float32Array } }) => void) | null;
-  connect: () => void;
-  disconnect: () => void;
-}
-
 function createFakeContext() {
-  const processor: FakeProcessor = { onaudioprocess: null, connect: vi.fn(), disconnect: vi.fn() };
+  const processor = createFakeMicNode();
   const node = () => ({ connect: vi.fn(), disconnect: vi.fn(), gain: { value: 1 } });
   const context = {
     sampleRate: SAMPLE_RATE,
@@ -24,11 +19,18 @@ function createFakeContext() {
     resume: vi.fn(async () => undefined),
     close: vi.fn(async () => undefined),
     createMediaStreamSource: vi.fn(node),
-    createScriptProcessor: vi.fn(() => processor),
+    audioWorklet: fakeAudioWorklet(),
+    micNode: processor,
     createGain: vi.fn(node),
     createMediaStreamDestination: vi.fn(() => ({ ...node(), stream: {} as MediaStream })),
     decodeAudioData: vi.fn(async () => ({ duration: 0.01 })),
-    createBufferSource: vi.fn(() => ({ ...node(), buffer: null, start: vi.fn(), stop: vi.fn(), onended: null })),
+    createBufferSource: vi.fn(() => ({
+      ...node(),
+      buffer: null,
+      start: vi.fn(),
+      stop: vi.fn(),
+      onended: null,
+    })),
   };
   return { context: context as unknown as AudioContext, processor };
 }
@@ -40,9 +42,16 @@ function createBridge(overrides: Partial<LocalVoiceBridge> = {}) {
       llm: { available: true, baseUrl: 'http://llm' },
       speech: { available: true, ready: true, error: null },
     })) as unknown as LocalVoiceBridge['getStatus'],
-    transcribe: vi.fn(async () => ({ text: 'Hey Jarvis, what time is it?' })) as unknown as LocalVoiceBridge['transcribe'],
+    transcribe: vi.fn(async () => ({
+      text: 'Hey Jarvis, what time is it?',
+    })) as unknown as LocalVoiceBridge['transcribe'],
     respond: vi.fn(async (request: { requestId: string }) => {
-      listener?.({ type: 'sentence', requestId: request.requestId, text: 'It is noon.', wav: new Uint8Array([1]) } as LocalVoiceEvent);
+      listener?.({
+        type: 'sentence',
+        requestId: request.requestId,
+        text: 'It is noon.',
+        wav: new Uint8Array([1]),
+      } as LocalVoiceEvent);
       return { text: 'It is noon.', cancelled: false };
     }) as unknown as LocalVoiceBridge['respond'],
     cancel: vi.fn(async () => undefined),
@@ -77,6 +86,7 @@ describe('LocalVoiceClient activity', () => {
       getBridge: () => bridge,
       wakePhrase: 'Hey Jarvis',
       createAudioContext: () => context,
+      createMicCaptureNode: micNodeOf,
       now: () => now,
       callbacks: { onActivity: (next) => activity.push(next) },
     });
@@ -85,7 +95,7 @@ describe('LocalVoiceClient activity', () => {
       for (let i = 0; i < frames; i += 1) {
         now += FRAME_MS;
         const samples = new Float32Array(FRAME).fill(loud ? 0.2 : 0);
-        processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => samples } });
+        processor.port.onmessage?.({ data: samples });
       }
     };
     const phases = () => activity.map((entry) => entry.phase);
@@ -115,7 +125,14 @@ describe('LocalVoiceClient activity', () => {
     speak(8, false);
     await vi.advanceTimersByTimeAsync(2000);
 
-    expect(phases()).toEqual(['waiting', 'listening', 'transcribing', 'thinking', 'responding', 'listening']);
+    expect(phases()).toEqual([
+      'waiting',
+      'listening',
+      'transcribing',
+      'thinking',
+      'responding',
+      'listening',
+    ]);
 
     await vi.advanceTimersByTimeAsync(10_000);
     expect(phases().at(-1)).toBe('waiting');
@@ -133,11 +150,21 @@ describe('LocalVoiceClient activity', () => {
     speak(8, false);
     await vi.advanceTimersByTimeAsync(1000);
 
-    expect(activity.at(-1)).toMatchObject({ phase: 'error', detail: 'Turn failed: connection refused' });
+    expect(activity.at(-1)).toMatchObject({
+      phase: 'error',
+      detail: 'Turn failed: connection refused',
+    });
   });
 
   it('passes tool calls made during a reply to onToolCall', async () => {
-    const toolEvent = { requestId: '', type: 'tool', callId: 'c1', name: 'web_search', label: 'noon', status: 'started' };
+    const toolEvent = {
+      requestId: '',
+      type: 'tool',
+      callId: 'c1',
+      name: 'web_search',
+      label: 'noon',
+      status: 'started',
+    };
     const bridge = createBridge();
     let listener: ((event: LocalVoiceEvent) => void) | undefined;
     bridge.onEvent = vi.fn((next: (event: LocalVoiceEvent) => void) => {
@@ -155,6 +182,7 @@ describe('LocalVoiceClient activity', () => {
     const client = new LocalVoiceClient({
       getBridge: () => bridge,
       createAudioContext: () => context,
+      createMicCaptureNode: micNodeOf,
       now: () => now,
       callbacks: { onToolCall: (call) => calls.push(call) },
     });
@@ -164,12 +192,19 @@ describe('LocalVoiceClient activity', () => {
       for (let i = 0; i < 8; i += 1) {
         now += FRAME_MS;
         const samples = new Float32Array(FRAME).fill(loud ? 0.2 : 0);
-        processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => samples } });
+        processor.port.onmessage?.({ data: samples });
       }
     }
     await vi.advanceTimersByTimeAsync(2000);
 
-    expect(calls).toEqual([expect.objectContaining({ type: 'tool', name: 'web_search', label: 'noon', status: 'started' })]);
+    expect(calls).toEqual([
+      expect.objectContaining({
+        type: 'tool',
+        name: 'web_search',
+        label: 'noon',
+        status: 'started',
+      }),
+    ]);
   });
 
   it('is off after disconnecting', async () => {

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Vec3 } from '../../../main/src/rooms/types.js';
+import type { Vec3 } from '../../../main/src/shared/rooms/types.js';
 import { GripPose, type Side } from './grip-pose.js';
 import type { Hand, PlanWorld, RestLegLengths, StreamEvent } from './scene-actions.js';
 import type { ContactReport, SceneEnv } from './scene-executor.js';
@@ -58,7 +58,8 @@ const TMP_A = new THREE.Vector3();
 const TMP_B = new THREE.Vector3();
 
 function legsOf(rig: AvatarRig): { restLegLengths?: RestLegLengths } {
-  const legs = rig.restHipsHeight > 0 ? measureRestLegLengths(rig.humanoid, rig.restHipsHeight) : null;
+  const legs =
+    rig.restHipsHeight > 0 ? measureRestLegLengths(rig.humanoid, rig.restHipsHeight) : null;
   return legs ? { restLegLengths: legs } : {};
 }
 
@@ -72,8 +73,12 @@ export class RoomSceneEnv implements SceneEnv {
   private gripRig: AvatarRig | null = null;
   /** The object the avatar sits on while its sit clip is held; the fit below keeps the pelvis above it. */
   private seatId: string | null = null;
+  /** True while the sit clip is still lowering the avatar onto `seatId`: the fit then only raises. */
+  private seatApproaching = false;
   /** The vertical offset currently added to the avatar root's y by the seat fit (metres). */
   private seatOffset = 0;
+  /** True while a motion stream is playing for this avatar. */
+  private streamPlaying = false;
   private seatRig: AvatarRig | null = null;
   /** The limb contact solver of the current rig (see contact-body.ts). */
   private contact: ContactBody | null = null;
@@ -107,7 +112,11 @@ export class RoomSceneEnv implements SceneEnv {
       },
       seatGeometry: (objectId) => stage.seatGeometry(objectId),
       frame: {
-        origin: { x: rig.scene.position.x, z: rig.scene.position.z, yaw: rig.scene.rotation.y - rig.baseRotationY },
+        origin: {
+          x: rig.scene.position.x,
+          z: rig.scene.position.z,
+          yaw: rig.scene.rotation.y - rig.baseRotationY,
+        },
         scale: rig.scene.scale.x || 1,
       },
       restHipsHeight: rig.restHipsHeight > 0 ? rig.restHipsHeight : FALLBACK_HIPS_HEIGHT,
@@ -127,6 +136,9 @@ export class RoomSceneEnv implements SceneEnv {
     rig.scene.position.x = pose.x;
     rig.scene.position.z = pose.z;
     rig.scene.rotation.y = rig.baseRotationY + pose.yaw;
+    // The baked end pose's origin already includes the contact shift, so the shift is now where the avatar
+    // stands; easing it out again would slide the avatar.
+    this.contact?.forgetHorizontalShift();
     rig.scene.updateWorldMatrix(true, true);
     this.occupancyOf()?.standing(this.host.avatarId ?? 'echo', { x: pose.x, z: pose.z });
   }
@@ -173,16 +185,30 @@ export class RoomSceneEnv implements SceneEnv {
     const grab = tag
       ? node.localToWorld(new THREE.Vector3(tag.position[0], tag.position[1], tag.position[2]))
       : new THREE.Box3().setFromObject(node).getCenter(new THREE.Vector3());
-    const target = bone.worldToLocal(node.getWorldPosition(new THREE.Vector3()).add(palm.sub(grab)));
+    const target = bone.worldToLocal(
+      node.getWorldPosition(new THREE.Vector3()).add(palm.sub(grab)),
+    );
     return target.distanceTo(node.position) < GRIP_SNAP_EPSILON ? null : target;
+  }
+
+  approachSeat(objectId: string): void {
+    this.seatId = objectId;
+    this.seatApproaching = true;
   }
 
   setSeat(objectId: string): void {
     this.seatId = objectId;
+    this.seatApproaching = false;
   }
 
   clearSeat(): void {
     this.seatId = null;
+    this.seatApproaching = false;
+  }
+
+  /** A motion stream starts or ends for this avatar; the seated head settle only runs while none plays. */
+  setStreamPlaying(playing: boolean): void {
+    this.streamPlaying = playing;
   }
 
   detach(event: StreamEvent): void {
@@ -221,7 +247,11 @@ export class RoomSceneEnv implements SceneEnv {
   step(deltaSeconds: number): void {
     const rig = this.host.rig();
     const occupancy = this.occupancyOf();
-    if (rig && occupancy) occupancy.standing(this.host.avatarId ?? 'echo', { x: rig.scene.position.x, z: rig.scene.position.z });
+    if (rig && occupancy)
+      occupancy.standing(this.host.avatarId ?? 'echo', {
+        x: rig.scene.position.x,
+        z: rig.scene.position.z,
+      });
     for (const grip of this.grips.values()) if (grip.active) grip.update(deltaSeconds);
     this.easeCarried(deltaSeconds);
     this.fitSeat(rig, deltaSeconds);
@@ -258,27 +288,42 @@ export class RoomSceneEnv implements SceneEnv {
       this.carriedCache = [...this.carried.keys()];
       this.carriedDirty = false;
     }
-    contact.update(rig, stage.collision, deltaSeconds, this.carriedCache, stage.debugNavmesh ? stage.group : null, this.seatId);
+    contact.update(
+      rig,
+      stage.collision,
+      deltaSeconds,
+      this.carriedCache,
+      stage.debugNavmesh ? stage.group : null,
+      this.seatId,
+      this.seated() && !this.streamPlaying,
+    );
     if (isMotionTraceEnabled()) this.traceContact(rig, contact, deltaSeconds);
   }
 
   /** Motion trace: a contact snapshot at 5 Hz while a limb touches or the pelvis is lifted, and on every seated/standing change. */
   private traceContact(rig: AvatarRig, contact: ContactBody, deltaSeconds: number): void {
     const avatar = this.host.avatarId ?? 'echo';
-    const seated = this.seatId !== null;
+    const seated = this.seated();
     const changed = this.traceSeated !== null && this.traceSeated !== seated;
     this.traceSeated = seated;
     const active = contact.isInContact();
     this.traceClock += deltaSeconds;
     // A contact that has just begun is written at once; after that every TRACE_INTERVAL_S.
-    const due = changed || (active && (!this.traceWasActive || this.traceClock >= TRACE_INTERVAL_S));
+    const due =
+      changed || (active && (!this.traceWasActive || this.traceClock >= TRACE_INTERVAL_S));
     this.traceWasActive = active;
     if (!due) return;
     this.traceClock = 0;
-    trace(avatar, 'contact', () => this.contactSnapshot(rig, contact, changed ? 'seat-change' : 'sample'));
+    trace(avatar, 'contact', () =>
+      this.contactSnapshot(rig, contact, changed ? 'seat-change' : 'sample'),
+    );
   }
 
-  private contactSnapshot(rig: AvatarRig, contact: ContactBody, reason: string): Record<string, unknown> {
+  private contactSnapshot(
+    rig: AvatarRig,
+    contact: ContactBody,
+    reason: string,
+  ): Record<string, unknown> {
     rig.scene.updateWorldMatrix(true, true);
     const r3 = (value: number) => round(value, 3);
     const hips = rig.humanoid.getNormalizedBoneNode('hips');
@@ -299,7 +344,7 @@ export class RoomSceneEnv implements SceneEnv {
     };
     return {
       reason,
-      seated: this.seatId !== null,
+      seated: this.seated(),
       seatId: this.seatId,
       hips: hipsAt ? [r3(hipsAt.x), r3(hipsAt.y), r3(hipsAt.z)] : null,
       rootY: r3(rig.scene.position.y),
@@ -314,7 +359,7 @@ export class RoomSceneEnv implements SceneEnv {
     };
   }
 
-  /** Forgets the pelvis lift (the root was put somewhere else, e.g. at another room's home). */
+  /** Forgets the contact body shift (the root was put somewhere else, e.g. at another room's home). */
   resetContactLift(): void {
     this.contact?.resetLift();
   }
@@ -379,6 +424,10 @@ export class RoomSceneEnv implements SceneEnv {
    * surface under the pelvis (see seat-fit.ts); eases back to the plain floor when the seat is cleared. The
    * offset is applied to the root's y as a delta, so everything else (walking, standing up) sees the floor.
    */
+  private seated(): boolean {
+    return this.seatId !== null && !this.seatApproaching;
+  }
+
   private fitSeat(rig: AvatarRig | null, deltaSeconds: number): void {
     if (this.seatRig !== rig) {
       this.seatRig = rig;
@@ -397,10 +446,14 @@ export class RoomSceneEnv implements SceneEnv {
       if (surface === null) return;
       const contact = seatedContactY(p.y, rig.restHipsHeight, rig.scene.scale.x || 1);
       target = seatOffsetTarget(contact, surface, this.seatOffset);
+      // While the clip is still sitting down, the motion model (which knows nothing of the seat) may carry
+      // the hips below the cushion: the body is held up on the surface at once, never lowered onto it.
+      if (this.seatApproaching) target = Math.max(0, target);
     } else if (this.seatOffset === 0) {
       return;
     }
-    const next = easeOffset(this.seatOffset, target, deltaSeconds);
+    const raiseNow = this.seatApproaching && target > this.seatOffset;
+    const next = raiseNow ? target : easeOffset(this.seatOffset, target, deltaSeconds);
     if (next === this.seatOffset) return;
     rig.scene.position.y += next - this.seatOffset;
     this.seatOffset = next;
@@ -411,7 +464,14 @@ export class RoomSceneEnv implements SceneEnv {
     return [...this.carried.keys()];
   }
 
-  private putDown(stage: RoomStage, objectId: string, node: THREE.Object3D, origin: Vec3, yaw: number, hand: Hand): void {
+  private putDown(
+    stage: RoomStage,
+    objectId: string,
+    node: THREE.Object3D,
+    origin: Vec3,
+    yaw: number,
+    hand: Hand,
+  ): void {
     stage.propParent.add(node); // the physics sync and placeObject set its pose in room space
     stage.placeObject(objectId, origin, yaw);
     this.carried.delete(objectId);

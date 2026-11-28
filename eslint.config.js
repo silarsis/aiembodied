@@ -5,10 +5,58 @@ import react from 'eslint-plugin-react';
 import reactHooks from 'eslint-plugin-react-hooks';
 import jsxA11y from 'eslint-plugin-jsx-a11y';
 import globals from 'globals';
+import { builtinModules } from 'node:module';
+
+// The Electron split (AGENTS.md rule 6). The renderer reaches main only through the preload bridge; code both
+// sides run lives in app/main/src/shared/<feature>/ and must stand alone.
+const nodeBuiltins = {
+  regex: `^(node:|(${builtinModules.filter((name) => !name.startsWith('_')).join('|')})(/|$))`,
+  message: 'Node built-ins are not available in the renderer or in app/main/src/shared.',
+};
+const electron = {
+  regex: '^electron(/|$)',
+  message:
+    'Electron is main-process only. The renderer reaches it through the preload bridge (window.aiembodied).',
+};
+const mainRuntime = {
+  regex: '(^|/)main/src/(?!shared/)',
+  allowTypeImports: true,
+  message:
+    'The renderer may import types from app/main, but runtime code only from app/main/src/shared/. Move code both sides run into app/main/src/shared/<feature>/, or call main through window.aiembodied.',
+};
+const rendererImport = {
+  regex: '(^|/)renderer/',
+  message: 'app/main never imports from app/renderer.',
+};
+// AGENTS.md rule 17: a component never calls useEffect/useLayoutEffect itself. A local lowercase use* hook inside
+// a component would still match (ESLint selectors cannot stop at the nearest function), so define hooks at module level.
+const effectCall =
+  'CallExpression[callee.name=/^use(Layout)?Effect$/], CallExpression[callee.object.name="React"][callee.property.name=/^use(Layout)?Effect$/]';
+const componentRoots = [
+  'FunctionDeclaration[id.name=/^[A-Z]/]',
+  'VariableDeclarator[id.name=/^[A-Z]/] > ArrowFunctionExpression',
+  'VariableDeclarator[id.name=/^[A-Z]/] > FunctionExpression',
+  'VariableDeclarator[id.name=/^[A-Z]/] > CallExpression[callee.name=/^(memo|forwardRef)$/]',
+  'VariableDeclarator[id.name=/^[A-Z]/] > CallExpression[callee.property.name=/^(memo|forwardRef)$/]',
+];
+const effectInComponentSelectors = componentRoots.flatMap((root) =>
+  effectCall.split(', ').map((call) => ({
+    selector: `${root} ${call}`,
+    message:
+      'Components do not call useEffect/useLayoutEffect directly. Move the effect into a named custom hook (useX, in the feature folder) named for what it does. Better still, derive the value during render or do the work in the event handler.',
+  })),
+);
+const restrict = (...patterns) => ['error', { patterns }];
 
 export default [
   {
-    ignores: ['dist/**', 'coverage/**', 'playwright-report/**', 'test-results/**', 'node_modules/**'],
+    ignores: [
+      'dist/**',
+      'coverage/**',
+      'playwright-report/**',
+      'test-results/**',
+      'node_modules/**',
+    ],
   },
   js.configs.recommended,
   {
@@ -86,6 +134,40 @@ export default [
       react: {
         version: 'detect',
       },
+    },
+  },
+  {
+    files: ['app/renderer/**/*.{ts,tsx}'],
+    rules: { 'no-restricted-imports': restrict(mainRuntime) },
+  },
+  {
+    // Tests and vite.config.ts run in Node, so only the shipped renderer code is kept off Node and Electron.
+    files: ['app/renderer/src/**/*.{ts,tsx}'],
+    rules: { 'no-restricted-imports': restrict(mainRuntime, electron, nodeBuiltins) },
+  },
+  {
+    // AGENTS.md rule 17. Existing direct effects are grandfathered in app/renderer/eslint-suppressions.json.
+    files: ['app/renderer/src/**/*.tsx'],
+    rules: { 'no-restricted-syntax': ['error', ...effectInComponentSelectors] },
+  },
+  {
+    files: ['app/main/**/*.ts'],
+    rules: { 'no-restricted-imports': restrict(rendererImport) },
+  },
+  {
+    files: ['app/main/src/shared/**/*.ts'],
+    rules: {
+      'no-restricted-imports': restrict(
+        rendererImport,
+        electron,
+        nodeBuiltins,
+        { regex: '^[^.]', message: 'app/main/src/shared must not import npm packages.' },
+        {
+          regex: '^\\.\\./\\.\\./',
+          message:
+            'app/main/src/shared must not import from outside shared/. Move what it needs into shared/.',
+        },
+      ),
     },
   },
 ];

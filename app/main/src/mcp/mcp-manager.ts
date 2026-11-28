@@ -5,7 +5,7 @@ import type {
   MCPToolSummary,
   MCPConnectionResult,
   MCPConnectionStatus,
-} from './types.js';
+} from '../shared/mcp/types.js';
 import type { ToolRegistry, RegisteredTool } from '../tools/tool-registry.js';
 import { EventEmitter } from 'node:events';
 import { SSEMCPClient } from './clients/sse-client.js';
@@ -14,7 +14,17 @@ import { HTTPMCPClient } from './clients/http-client.js';
 import { McpOAuthProvider, McpOAuthStore } from './clients/oauth-provider.js';
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { chooseToolName, isValidToolName } from './tool-names.js';
-import { findPreset, listPresetSummaries, type MCPPresetSummary } from './presets.js';
+import {
+  HOME_ASSISTANT_PRESET_PREFIX,
+  findPreset,
+  homeAssistantPreset,
+  homeAssistantReadOnlyDefault,
+  isRiskyHomeAssistantTool,
+  listPresetSummaries,
+  type HomeAssistantHome,
+  type MCPPreset,
+} from './presets.js';
+import type { MCPPresetSummary } from '../shared/mcp/presets-types.js';
 import type { MCPClient } from './clients/base-client.js';
 import { randomUUID } from 'node:crypto';
 import { encryptToken, decryptToken } from './encryption.js';
@@ -26,6 +36,10 @@ export interface MCPManagerOptions {
   oauthCallbackPort?: number;
   /** Override how long a sign-in waits for the browser (default 5 minutes). */
   oauthTimeoutMs?: number;
+  /** The Home Assistant homes of "Models and servers" (no tokens). Each becomes a ready-made server. */
+  homeAssistantHomes?: () => HomeAssistantHome[];
+  /** The token saved for a "Models and servers" entry (keytar or environment). Read at connect time, never sent out. */
+  modelServerToken?: (modelServerId: string) => string | undefined;
 }
 
 const SIGN_IN_NEEDED = 'Sign-in needed. Press "Sign in" to connect.';
@@ -56,7 +70,9 @@ export class MCPManager extends EventEmitter {
    * Loads all enabled servers and auto-starts those marked for auto-start.
    */
   async initialize(): Promise<void> {
-    const servers = this.loadServersFromDB().filter((server) => server.enabled && server.autoStart);
+    const servers = (await this.loadServersFromDB()).filter(
+      (server) => server.enabled && server.autoStart,
+    );
 
     // Start them side by side so one slow server does not hold up the others.
     // connectServer records its own failures in the database; this only guards against surprises.
@@ -89,7 +105,35 @@ export class MCPManager extends EventEmitter {
 
   /** The ready-made servers the person can add. */
   listPresets(): MCPPresetSummary[] {
-    return listPresetSummaries();
+    const homes = this.homes().map((home) => homeAssistantPreset(home));
+    return [
+      ...listPresetSummaries(),
+      ...homes.map((preset) => ({
+        id: preset.id,
+        name: preset.name,
+        description: preset.description,
+        url: preset.config.httpUrl ?? '',
+      })),
+    ];
+  }
+
+  private homes(): HomeAssistantHome[] {
+    try {
+      return this.options.homeAssistantHomes?.() ?? [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** A preset by id: the fixed ones, or `home-assistant:<model server id>` for a home that is configured now. */
+  private resolvePreset(presetId: string): MCPPreset | undefined {
+    if (presetId.startsWith(HOME_ASSISTANT_PRESET_PREFIX)) {
+      const home = this.homes().find(
+        (candidate) => `${HOME_ASSISTANT_PRESET_PREFIX}${candidate.id}` === presetId,
+      );
+      return home ? homeAssistantPreset(home) : undefined;
+    }
+    return findPreset(presetId);
   }
 
   /**
@@ -97,12 +141,16 @@ export class MCPManager extends EventEmitter {
    * unchanged, so pressing Add twice never makes a duplicate.
    */
   async addPreset(presetId: string): Promise<MCPServerConfig> {
-    const preset = findPreset(presetId);
+    const preset = this.resolvePreset(presetId);
     if (!preset) {
       throw new Error(`Unknown MCP preset: ${presetId}`);
     }
     const url = preset.config.httpUrl ?? preset.config.sseUrl;
-    const existing = this.loadServersFromDB().find((server) => (server.httpUrl ?? server.sseUrl) === url);
+    const sameAddress = (a: string | undefined, b: string | undefined) =>
+      (a ?? '').toLowerCase().replace(/\/+$/, '') === (b ?? '').toLowerCase().replace(/\/+$/, '');
+    const existing = (await this.loadServersFromDB()).find((server) =>
+      sameAddress(server.httpUrl ?? server.sseUrl, url),
+    );
     if (existing) return existing;
     return await this.addServer(preset.config);
   }
@@ -115,9 +163,15 @@ export class MCPManager extends EventEmitter {
     const now = Date.now();
 
     // Encrypt sensitive fields
-    const sseAuthTokenEncrypted = config.sseAuthToken ? encryptToken(config.sseAuthToken) : null;
-    const stdioEnvEncrypted = config.stdioEnv ? encryptToken(JSON.stringify(config.stdioEnv)) : null;
-    const httpAuthTokenEncrypted = config.httpAuthToken ? encryptToken(config.httpAuthToken) : null;
+    const sseAuthTokenEncrypted = config.sseAuthToken
+      ? await encryptToken(config.sseAuthToken)
+      : null;
+    const stdioEnvEncrypted = config.stdioEnv
+      ? await encryptToken(JSON.stringify(config.stdioEnv))
+      : null;
+    const httpAuthTokenEncrypted = config.httpAuthToken
+      ? await encryptToken(config.httpAuthToken)
+      : null;
 
     // Insert into database
     const stmt = this.db.prepare(`
@@ -125,11 +179,11 @@ export class MCPManager extends EventEmitter {
         id, name, transport_type,
         sse_url, sse_auth_header, sse_auth_token_encrypted,
         stdio_command, stdio_args_json, stdio_env_json_encrypted,
-        http_url, http_auth_header, http_auth_token_encrypted, oauth, oauth_scope,
+        http_url, http_auth_header, http_auth_token_encrypted, oauth, oauth_scope, token_from_model_server,
         enabled, auto_start,
         connection_status, tools_discovered,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     stmt.run(
@@ -147,6 +201,7 @@ export class MCPManager extends EventEmitter {
       httpAuthTokenEncrypted,
       config.oauth ? 1 : 0,
       config.oauthScope || null,
+      config.tokenFromModelServer || null,
       config.enabled ? 1 : 0,
       config.autoStart ? 1 : 0,
       'disconnected',
@@ -155,7 +210,7 @@ export class MCPManager extends EventEmitter {
       now,
     );
 
-    const server = this.getServerById(id);
+    const server = await this.getServerById(id);
     if (!server) {
       throw new Error(`Failed to retrieve newly created server with id: ${id}`);
     }
@@ -196,7 +251,7 @@ export class MCPManager extends EventEmitter {
 
     if (updates.sseAuthToken !== undefined) {
       updateFields.push('sse_auth_token_encrypted = ?');
-      values.push(updates.sseAuthToken ? encryptToken(updates.sseAuthToken) : null);
+      values.push(updates.sseAuthToken ? await encryptToken(updates.sseAuthToken) : null);
     }
 
     if (updates.stdioCommand !== undefined) {
@@ -211,7 +266,7 @@ export class MCPManager extends EventEmitter {
 
     if (updates.stdioEnv !== undefined) {
       updateFields.push('stdio_env_json_encrypted = ?');
-      values.push(updates.stdioEnv ? encryptToken(JSON.stringify(updates.stdioEnv)) : null);
+      values.push(updates.stdioEnv ? await encryptToken(JSON.stringify(updates.stdioEnv)) : null);
     }
 
     if (updates.httpUrl !== undefined) {
@@ -226,7 +281,7 @@ export class MCPManager extends EventEmitter {
 
     if (updates.httpAuthToken !== undefined) {
       updateFields.push('http_auth_token_encrypted = ?');
-      values.push(updates.httpAuthToken ? encryptToken(updates.httpAuthToken) : null);
+      values.push(updates.httpAuthToken ? await encryptToken(updates.httpAuthToken) : null);
     }
 
     if (updates.oauth !== undefined) {
@@ -250,7 +305,7 @@ export class MCPManager extends EventEmitter {
       stmt.run(...values);
     }
 
-    const server = this.getServerById(id);
+    const server = await this.getServerById(id);
     if (!server) {
       throw new Error(`Server not found: ${id}`);
     }
@@ -263,7 +318,7 @@ export class MCPManager extends EventEmitter {
    * Never opens the browser: a server that needs OAuth sign-in ends up as 'needs-sign-in'.
    */
   async connectServer(serverId: string): Promise<MCPConnectionResult> {
-    const config = this.getServerById(serverId);
+    const config = await this.getServerById(serverId);
     if (!config) {
       throw new Error(`Server not found: ${serverId}`);
     }
@@ -302,7 +357,7 @@ export class MCPManager extends EventEmitter {
    * then connect. Only this method ever opens the browser.
    */
   async signIn(serverId: string): Promise<MCPConnectionResult> {
-    const config = this.getServerById(serverId);
+    const config = await this.getServerById(serverId);
     if (!config) {
       throw new Error(`Server not found: ${serverId}`);
     }
@@ -360,7 +415,7 @@ export class MCPManager extends EventEmitter {
    * The client registration is kept so the next sign-in does not register again.
    */
   async signOut(serverId: string): Promise<void> {
-    const config = this.getServerById(serverId);
+    const config = await this.getServerById(serverId);
     if (!config) {
       throw new Error(`Server not found: ${serverId}`);
     }
@@ -407,8 +462,40 @@ export class MCPManager extends EventEmitter {
   /**
    * List all MCP server configurations.
    */
-  listServers(): MCPServerConfig[] {
-    return this.loadServersFromDB();
+  async listServers(): Promise<MCPServerConfig[]> {
+    return await this.loadServersFromDB();
+  }
+
+  /**
+   * The addresses of all servers, read synchronously. None of these columns is encrypted, so nothing is
+   * decrypted; for callers (the station registry) that need a sync answer. Same values listServers() gives.
+   */
+  listServerAddresses(): Array<{
+    id: string;
+    name: string;
+    httpUrl?: string;
+    sseUrl?: string;
+    homeAssistant: boolean;
+  }> {
+    const rows = this.db
+      .prepare(
+        'SELECT id, name, transport_type, sse_url, http_url, token_from_model_server FROM mcp_servers ORDER BY name',
+      )
+      .all() as Array<{
+      id: string;
+      name: string;
+      transport_type: string;
+      sse_url: string | null;
+      http_url: string | null;
+      token_from_model_server: string | null;
+    }>;
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      httpUrl: row.transport_type === 'http' ? row.http_url || undefined : undefined,
+      sseUrl: row.transport_type === 'sse' ? row.sse_url || undefined : undefined,
+      homeAssistant: row.transport_type === 'http' && Boolean(row.token_from_model_server),
+    }));
   }
 
   /**
@@ -422,7 +509,8 @@ export class MCPManager extends EventEmitter {
     const stmt = this.db.prepare(`
       SELECT
         t.*,
-        s.name as server_name
+        s.name as server_name,
+        s.token_from_model_server as home_server
       FROM mcp_tools t
       JOIN mcp_servers s ON t.server_id = s.id
       ORDER BY s.name, t.tool_name
@@ -494,7 +582,7 @@ export class MCPManager extends EventEmitter {
    * Test connection to an MCP server without persisting the connection.
    */
   async testConnection(serverId: string): Promise<MCPConnectionResult> {
-    const config = this.getServerById(serverId);
+    const config = await this.getServerById(serverId);
     if (!config) {
       throw new Error(`Server not found: ${serverId}`);
     }
@@ -564,9 +652,15 @@ export class MCPManager extends EventEmitter {
   }
 
   /** Write a status (and message) to the database and tell listeners. */
-  private recordStatus(serverId: string, status: MCPConnectionStatus, message: string | null): void {
+  private recordStatus(
+    serverId: string,
+    status: MCPConnectionStatus,
+    message: string | null,
+  ): void {
     this.db
-      .prepare('UPDATE mcp_servers SET connection_status = ?, last_error = ?, updated_at = ? WHERE id = ?')
+      .prepare(
+        'UPDATE mcp_servers SET connection_status = ?, last_error = ?, updated_at = ? WHERE id = ?',
+      )
       .run(status, message, Date.now(), serverId);
     this.emit('server-status-changed', { serverId, status });
   }
@@ -590,26 +684,27 @@ export class MCPManager extends EventEmitter {
       db: this.db,
       serverId: config.id,
       scope: config.oauthScope,
-      openExternal: this.options.openExternal ?? (() => Promise.reject(new Error('Cannot open the browser.'))),
+      openExternal:
+        this.options.openExternal ?? (() => Promise.reject(new Error('Cannot open the browser.'))),
       callbackPort: this.options.oauthCallbackPort,
       timeoutMs: this.options.oauthTimeoutMs,
     });
   }
 
-  private loadServersFromDB(): MCPServerConfig[] {
+  private async loadServersFromDB(): Promise<MCPServerConfig[]> {
     const stmt = this.db.prepare('SELECT * FROM mcp_servers ORDER BY name');
     const rows = stmt.all() as MCPServerRow[];
 
-    return rows.map((row) => this.serverRowToConfig(row));
+    return await Promise.all(rows.map((row) => this.serverRowToConfig(row)));
   }
 
-  private getServerById(id: string): MCPServerConfig | undefined {
+  private async getServerById(id: string): Promise<MCPServerConfig | undefined> {
     const stmt = this.db.prepare('SELECT * FROM mcp_servers WHERE id = ?');
     const row = stmt.get(id) as MCPServerRow | undefined;
-    return row ? this.serverRowToConfig(row) : undefined;
+    return row ? await this.serverRowToConfig(row) : undefined;
   }
 
-  private serverRowToConfig(row: MCPServerRow): MCPServerConfig {
+  private async serverRowToConfig(row: MCPServerRow): Promise<MCPServerConfig> {
     const config: MCPServerConfig = {
       id: row.id,
       name: row.name,
@@ -630,7 +725,7 @@ export class MCPManager extends EventEmitter {
       config.sseAuthHeader = row.sse_auth_header || undefined;
       if (row.sse_auth_token_encrypted) {
         try {
-          config.sseAuthToken = decryptToken(row.sse_auth_token_encrypted);
+          config.sseAuthToken = await decryptToken(row.sse_auth_token_encrypted);
         } catch (error) {
           console.error('Failed to decrypt SSE auth token:', error);
         }
@@ -643,9 +738,10 @@ export class MCPManager extends EventEmitter {
       config.httpAuthHeader = row.http_auth_header || undefined;
       config.oauth = Boolean(row.oauth);
       config.oauthScope = row.oauth_scope || undefined;
+      config.tokenFromModelServer = row.token_from_model_server || undefined;
       if (row.http_auth_token_encrypted) {
         try {
-          config.httpAuthToken = decryptToken(row.http_auth_token_encrypted);
+          config.httpAuthToken = await decryptToken(row.http_auth_token_encrypted);
         } catch (error) {
           console.error('Failed to decrypt HTTP auth token:', error);
         }
@@ -667,7 +763,7 @@ export class MCPManager extends EventEmitter {
       }
       if (row.stdio_env_json_encrypted) {
         try {
-          const parsed = JSON.parse(decryptToken(row.stdio_env_json_encrypted)) as unknown;
+          const parsed = JSON.parse(await decryptToken(row.stdio_env_json_encrypted)) as unknown;
           if (typeof parsed === 'object' && parsed !== null) {
             config.stdioEnv = parsed as Record<string, string>;
           }
@@ -684,7 +780,8 @@ export class MCPManager extends EventEmitter {
     const stmt = this.db.prepare(`
       SELECT
         t.*,
-        s.name as server_name
+        s.name as server_name,
+        s.token_from_model_server as home_server
       FROM mcp_tools t
       JOIN mcp_servers s ON t.server_id = s.id
       WHERE t.server_id = ?
@@ -696,7 +793,10 @@ export class MCPManager extends EventEmitter {
   }
 
   private getToolById(id: string): MCPToolRow | undefined {
-    const stmt = this.db.prepare('SELECT * FROM mcp_tools WHERE id = ?');
+    const stmt = this.db.prepare(`
+      SELECT t.*, s.name as server_name, s.token_from_model_server as home_server
+      FROM mcp_tools t JOIN mcp_servers s ON t.server_id = s.id WHERE t.id = ?
+    `);
     return stmt.get(id) as MCPToolRow | undefined;
   }
 
@@ -712,8 +812,9 @@ export class MCPManager extends EventEmitter {
       description: row.custom_description || row.description,
       enabled: Boolean(row.enabled),
       confirmationLevel: row.confirmation_level,
-      readOnly: effectiveReadOnly(row),
-      readOnlyOverride: row.read_only === null || row.read_only === undefined ? null : Boolean(row.read_only),
+      readOnly: effectiveReadOnly(row, presetReadOnly(row)),
+      readOnlyOverride:
+        row.read_only === null || row.read_only === undefined ? null : Boolean(row.read_only),
     };
   }
 
@@ -728,9 +829,19 @@ export class MCPManager extends EventEmitter {
       if (!config.httpUrl) {
         throw new Error('A web address is required for HTTP transport');
       }
+      // A Home Assistant server takes its token from the home in Models and servers, read now (not copied).
+      let headerToken = config.httpAuthToken;
+      if (config.tokenFromModelServer) {
+        const token = this.options.modelServerToken?.(config.tokenFromModelServer)?.trim();
+        if (!token)
+          throw new Error(
+            `No Home Assistant token is saved for ${config.name}. Add one in Models and servers.`,
+          );
+        headerToken = `Bearer ${token}`;
+      }
       return new HTTPMCPClient(config.httpUrl, {
         headerName: config.httpAuthHeader,
-        headerToken: config.httpAuthToken,
+        headerToken,
         // Without an active sign-in this provider never opens the browser.
         authProvider: config.oauth ? this.createOAuthProvider(config) : undefined,
       });
@@ -739,6 +850,15 @@ export class MCPManager extends EventEmitter {
       throw new Error('stdio command is required for stdio transport');
     }
     return new StdioMCPClient(config.stdioCommand, config.stdioArgs || [], config.stdioEnv || {});
+  }
+
+  private isHomeAssistant(serverId: string): boolean {
+    // Only HTTP servers carry token_from_model_server (see serverRowToConfig). Read straight from the row so no decryption is needed.
+    const row = this.db
+      .prepare('SELECT transport_type, token_from_model_server FROM mcp_servers WHERE id = ?')
+      .get(serverId) as
+      { transport_type: string; token_from_model_server: string | null } | undefined;
+    return Boolean(row?.transport_type === 'http' && row.token_from_model_server);
   }
 
   private async registerTool(
@@ -770,7 +890,10 @@ export class MCPManager extends EventEmitter {
       toolDef.description || '',
       JSON.stringify(toolDef.inputSchema),
       1, // enabled by default
-      'none', // default confirmation level
+      // First discovery only (the conflict clause leaves the column alone): a risky Home Assistant tool asks first.
+      this.isHomeAssistant(serverId) && isRiskyHomeAssistantTool(toolDef.name, toolDef.description)
+        ? 'confirm'
+        : 'none',
       now,
       now,
       toolDef.readOnlyHint === undefined ? null : toolDef.readOnlyHint ? 1 : 0,
@@ -797,7 +920,7 @@ export class MCPManager extends EventEmitter {
       inputSchema: JSON.parse(dbTool.input_schema_json) as Record<string, unknown>,
       enabled: Boolean(dbTool.enabled),
       confirmationLevel: dbTool.confirmation_level as 'none' | 'notify' | 'confirm' | 'block',
-      readOnly: effectiveReadOnly(dbTool),
+      readOnly: effectiveReadOnly(dbTool, presetReadOnly(dbTool)),
       execute: async (params: unknown) => {
         // Look the client up at call time so a reconnected server is used, and a dropped one gives a clear error.
         const current = this.clients.get(dbTool.server_id);
@@ -829,7 +952,9 @@ export class MCPManager extends EventEmitter {
     if (saved && isValidToolName(saved) && !taken.has(saved)) {
       name = saved;
     } else {
-      const server = this.getServerById(dbTool.server_id);
+      const server = this.db
+        .prepare('SELECT name FROM mcp_servers WHERE id = ?')
+        .get(dbTool.server_id) as { name: string } | undefined;
       name = chooseToolName(dbTool.tool_name, server?.name ?? dbTool.server_id, taken);
     }
     if (name !== saved) {
@@ -855,6 +980,7 @@ interface MCPServerRow {
   http_auth_token_encrypted: string | null;
   oauth: number;
   oauth_scope: string | null;
+  token_from_model_server: string | null;
   enabled: number;
   auto_start: number;
   connection_status: string;
@@ -878,13 +1004,30 @@ interface MCPToolRow {
   custom_description: string | null;
   read_only_hint?: number | null;
   read_only?: number | null;
+  /** The "Models and servers" home behind a Home Assistant server (from the join); null for other servers. */
+  home_server?: string | null;
   discovered_at: number;
   updated_at: number;
 }
 
-/** A tool only reads when the person said so; otherwise what the server said; otherwise we assume it changes things. */
-function effectiveReadOnly(row: { read_only?: number | null; read_only_hint?: number | null }): boolean {
+/** The preset-level default for a tool (Home Assistant servers only): undefined when the server has none. */
+function presetReadOnly(row: {
+  home_server?: string | null;
+  tool_name: string;
+}): boolean | undefined {
+  return row.home_server ? homeAssistantReadOnlyDefault(row.tool_name) : undefined;
+}
+
+/**
+ * A tool only reads when the person said so; otherwise what the server said; otherwise the preset's default
+ * (Home Assistant: `Get...` tools); otherwise we assume it changes things.
+ */
+function effectiveReadOnly(
+  row: { read_only?: number | null; read_only_hint?: number | null },
+  presetDefault?: boolean,
+): boolean {
   if (row.read_only !== null && row.read_only !== undefined) return Boolean(row.read_only);
-  if (row.read_only_hint !== null && row.read_only_hint !== undefined) return Boolean(row.read_only_hint);
-  return false;
+  if (row.read_only_hint !== null && row.read_only_hint !== undefined)
+    return Boolean(row.read_only_hint);
+  return presetDefault ?? false;
 }

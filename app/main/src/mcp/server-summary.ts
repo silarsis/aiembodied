@@ -1,4 +1,4 @@
-import type { MCPServerConfig, MCPServerSummary } from './types.js';
+import type { MCPServerConfig, MCPServerSummary } from '../shared/mcp/types.js';
 
 /**
  * Strip every secret from a server config before it goes to the renderer:
@@ -9,7 +9,7 @@ export function toServerSummary(config: MCPServerConfig): MCPServerSummary {
   const { sseAuthToken, httpAuthToken, stdioEnv, ...rest } = config;
   return {
     ...rest,
-    hasAuthToken: Boolean(sseAuthToken || httpAuthToken),
+    hasAuthToken: Boolean(sseAuthToken || httpAuthToken || rest.tokenFromModelServer),
     stdioEnvKeys: stdioEnv ? Object.keys(stdioEnv) : undefined,
   };
 }

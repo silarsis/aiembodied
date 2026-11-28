@@ -3,7 +3,7 @@
  * and a small icon with a coloured dot (green live, amber doorbell only, grey off). The icon is drawn from raw
  * pixels, so it needs no image files and no canvas.
  */
-import type { DeviceGateState, DeviceLevel } from './device-gate.js';
+import type { DeviceGateState, DeviceLevel } from '../shared/satellite/device-gate.js';
 
 /** "the study" -> "Study". */
 export function trayRoomName(placeName: string | null): string {
@@ -11,7 +11,11 @@ export function trayRoomName(placeName: string | null): string {
   return bare ? bare.charAt(0).toUpperCase() + bare.slice(1) : 'This room';
 }
 
-const WORDS: Record<DeviceLevel, string> = { live: 'mic live', doorbell: 'doorbell only', off: 'off' };
+const WORDS: Record<DeviceLevel, string> = {
+  live: 'mic live',
+  doorbell: 'doorbell only',
+  off: 'off',
+};
 
 export function trayTooltip(placeName: string | null, state: Pick<DeviceGateState, 'mic'>): string {
   return `${trayRoomName(placeName)}: ${WORDS[state.mic]}`;

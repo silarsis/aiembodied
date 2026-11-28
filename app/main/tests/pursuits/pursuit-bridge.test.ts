@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createBridge } from '../../src/bridge/create-bridge.js';
-import { channelKind } from '../../src/satellite/channels.js';
+import { createBridge } from '../../src/shared/bridge/create-bridge.js';
+import { channelKind } from '../../src/shared/satellite/channels.js';
 
 describe('the pursuits bridge', () => {
   function bridge() {
@@ -16,7 +16,7 @@ describe('the pursuits bridge', () => {
     return { api, invoke, listeners };
   }
 
-  it('starts a session, lists the offers, who is reading, and a character\'s notes through IPC', async () => {
+  it("starts a session, lists the offers, who is reading, and a character's notes through IPC", async () => {
     const { api, invoke } = bridge();
     await api.pursuits?.start('sage', 'station-1');
     expect(invoke).toHaveBeenLastCalledWith('pursuits:start', 'sage', 'station-1');
