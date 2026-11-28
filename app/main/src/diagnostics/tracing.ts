@@ -9,7 +9,9 @@ import type { Logger } from 'winston';
 
 export type TraceAttributes = Attributes;
 
-export function configureDiagnosticTracing(logger: Logger): { shutdown(): Promise<void> } {
+export function configureDiagnosticTracing(logger: Pick<Logger, 'info' | 'error'>): {
+  shutdown(): Promise<void>;
+} {
   const exporter: SpanExporter = {
     export(spans: ReadableSpan[], callback: (result: ExportResult) => void): void {
       for (const span of spans) {
@@ -31,7 +33,7 @@ export function configureDiagnosticTracing(logger: Logger): { shutdown(): Promis
           durationMs: milliseconds(span.endTime) - milliseconds(span.startTime),
           traceId: spanContext.traceId,
           spanId: spanContext.spanId,
-          parentSpanId: span.parentSpanId,
+          parentSpanId: span.parentSpanContext?.spanId,
           activityId:
             typeof attributes['activity.id'] === 'string' ? attributes['activity.id'] : undefined,
           avatarId:
@@ -61,10 +63,10 @@ export function configureDiagnosticTracing(logger: Logger): { shutdown(): Promis
     ],
     spanLimits: { attributeCountLimit: 32, attributeValueLengthLimit: 2000 },
   });
-  provider.register({
-    contextManager: new AsyncLocalStorageContextManager().enable(),
-    propagator: new W3CTraceContextPropagator(),
-  });
+  // SDK 2 has no provider.register(): install the context manager, propagator and provider globally.
+  context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+  propagation.setGlobalPropagator(new W3CTraceContextPropagator());
+  trace.setGlobalTracerProvider(provider);
   return { shutdown: () => provider.shutdown() };
 }
 
