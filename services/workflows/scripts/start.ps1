@@ -44,5 +44,6 @@ if ((-not (Test-Path $python)) -or $stale) {
 
 Write-Host "Starting workflows on http://${HostName}:$Port (python: $python)"
 $ErrorActionPreference = 'Continue'
+& (Join-Path (Split-Path -Parent $root) "diagnostics\scripts\install.ps1") -Python $python
 & $python -m aiembodied_workflows serve --host $HostName --port $Port
 exit $LASTEXITCODE

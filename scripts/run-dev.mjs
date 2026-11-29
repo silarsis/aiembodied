@@ -436,7 +436,12 @@ async function main() {
 
   // Launch Electron with compiled main
   console.log('[info] Launching Electron...');
-  const env = electronLaunchEnv(process.argv, envIsolated);
+  const env = electronLaunchEnv(process.argv, {
+    ...envIsolated,
+    AIEMBODIED_DIAGNOSTICS_SPOOL_DIR:
+      userEnv.AIEMBODIED_DIAGNOSTICS_SPOOL_DIR ??
+      join(repoRoot, '.dev-home', 'diagnostics', 'spool'),
+  });
   const electronCli = resolveElectronCli(repoRoot);
   const electronEntrypoint = resolve(repoRoot, 'app/main/dist/main.js');
   await run(process.execPath, [electronCli, electronEntrypoint], {

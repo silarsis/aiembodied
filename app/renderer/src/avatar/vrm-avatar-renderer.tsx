@@ -541,7 +541,12 @@ export const VrmAvatarRenderer = memo(function VrmAvatarRenderer({
             }
           },
           onAttached: ({ vrm, restSkeleton }) => {
-            roomControllerRef.current?.attachAvatar(vrm.scene, vrm.humanoid, restSkeleton?.hips[1]);
+            roomControllerRef.current?.attachAvatar(
+              vrm.scene,
+              vrm.humanoid,
+              restSkeleton?.hips[1],
+              vrm.meta?.metaVersion === '0',
+            );
           },
         });
         if (!loaded) {
@@ -699,7 +704,13 @@ export const VrmAvatarRenderer = memo(function VrmAvatarRenderer({
           // The camera is fitted to all avatars together in relayout.
           onAttached: ({ vrm, restSkeleton }) => {
             const controller = roomControllerRef.current;
-            controller?.attachCompanion(entry.id, vrm.scene, vrm.humanoid, restSkeleton?.hips[1]);
+            controller?.attachCompanion(
+              entry.id,
+              vrm.scene,
+              vrm.humanoid,
+              restSkeleton?.hips[1],
+              vrm.meta?.metaVersion === '0',
+            );
             // The avatar's executor starts working in the room's env as soon as the avatar is there (not while it is on its way in).
             if (!hiddenRef.current.has(entry.id))
               sceneExecutorsRef.current?.(entry.id)?.setEnv(controller?.envFor(entry.id) ?? null);

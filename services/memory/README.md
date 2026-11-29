@@ -119,7 +119,7 @@ By hand:
 
 ```powershell
 uv venv .venv --python 3.13
-uv pip install --python .venv\Scripts\python.exe -e ".[test]"
+uv pip install --python .venv\Scripts\python.exe -e ..\diagnostics -e ".[test]"
 $env:MEMORY_DATABASE_URL = 'postgresql://memory:<password>@127.0.0.1:5433/memory'
 .venv\Scripts\python -m memory_engine serve      # or: migrate
 ```

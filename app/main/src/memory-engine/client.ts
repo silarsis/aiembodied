@@ -6,6 +6,7 @@ import type {
   MemoryEngineFactPatch,
   MemoryEngineRecallLogEntry,
 } from '../shared/memory-engine/client-types.js';
+import { injectTraceHeaders } from '../diagnostics/tracing.js';
 /**
  * HTTP client for the memory engine (services/memory, API.md there). Every call has a time
  * limit: memory must never hold up a conversation.
@@ -557,7 +558,7 @@ export class MemoryEngineClient {
     body?: unknown,
     timeoutMs = this.timeoutMs,
   ): Promise<T> {
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const headers = injectTraceHeaders({ Accept: 'application/json' });
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (this.apiToken) headers.Authorization = `Bearer ${this.apiToken}`;
     let response: Response;

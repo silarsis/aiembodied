@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from opentelemetry import trace
 from temporalio.client import (
     Client,
     Schedule,
@@ -19,6 +20,7 @@ from temporalio.client import (
     ScheduleUpdate,
 )
 from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.contrib.opentelemetry import OpenTelemetryPlugin, ReplaySafeTracerProvider
 from temporalio.service import RPCError, RPCStatusCode
 
 from . import conditions as cnd
@@ -125,7 +127,14 @@ class Service:
         failing = False
         while True:
             try:
-                client = await Client.connect(self.settings.temporal_address, namespace=self.settings.namespace)
+                plugins = (
+                    [OpenTelemetryPlugin(add_temporal_spans=False)]
+                    if isinstance(trace.get_tracer_provider(), ReplaySafeTracerProvider)
+                    else []
+                )
+                client = await Client.connect(
+                    self.settings.temporal_address, namespace=self.settings.namespace, plugins=plugins
+                )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001

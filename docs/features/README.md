@@ -19,9 +19,11 @@ This directory contains design documents for potential future features of the Em
 | 01 | [Plugin/Tool System](./01-plugin-tool-system.md) | High | Draft | External tool integration with Home Assistant MCP |
 | 02 | [Custom Voice Personas](./02-custom-voice-personas.md) | Medium | Draft | Multiple personalities with unique voices and memories |
 | 03 | [Scheduled Actions](./03-scheduled-actions.md) | Medium | Draft | Reminders, routines, and time-based triggers |
+| 04 | [Activity, diagnostics and live observation](./04-activity-diagnostics.md) | High | In Progress | One store and screen for activities, traces and logs across the app and services, with a read-only agent tap |
 | — | [Quick decisions](./quick-decisions.md) | High | Shipped | Fast typed judgements from a small local model (Laya): routing, triage, gating |
 | — | [Models and servers](./models-and-servers.md) | High | Shipped | One pop-up for every model job: server, model, backups and keys |
 | — | [Stations](./stations.md) | Medium | In Progress | Tools that live at an object in a 3D room; the avatar walks there while the tool runs |
+| — | [Sit lab](./sit-lab.md) | Low | In Progress | Dev-only harness comparing sit-pose correction methods (`experiments/sit-lab`) |
 | — | [Reading](./reading.md) | Medium | In Progress | A character reads on its own at a station, on its own model, and keeps notes |
 | — | [Agent time](./agent-time.md) | High | In Progress | Agents plan their own time: reminders, watches, goals, their own flows and sleep, run by Temporal |
 | — | [Places](./places.md) | High | In Progress | Every screen is a place; avatars walk out of one and into another (`{room:}`), and can be called back |

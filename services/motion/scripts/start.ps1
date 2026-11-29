@@ -28,5 +28,6 @@ if ($TextEncodersDir) { $cliArgs += @('--text-encoders-dir', $TextEncodersDir) }
 
 $env:HF_HUB_DISABLE_SYMLINKS_WARNING = '1'
 Write-Host "Starting $Backend motion service on http://${HostName}:$Port (python: $python)"
+& (Join-Path (Split-Path -Parent $root) "diagnostics\scripts\install.ps1") -Python $python
 & $python @cliArgs
 exit $LASTEXITCODE

@@ -5,6 +5,7 @@ import { RoomOccupancy } from '../../src/rooms/room-occupancy.js';
 import { RoomSceneEnv, type AvatarRig } from '../../src/rooms/scene-env.js';
 import { surfaceSpec } from '../../src/rooms/scene-actions.js';
 import { builtInRoom } from './fixtures.js';
+import { buildStubAvatar, seatedPose } from './seat-fixtures.js';
 
 function buildRig(
   baseRotationY = 0,
@@ -21,6 +22,7 @@ function buildRig(
     scene,
     baseRotationY,
     restHipsHeight: 0.9,
+    vrm0: false,
     humanoid: { getNormalizedBoneNode: (name) => bones.get(name) ?? null },
     hands,
   };
@@ -284,6 +286,68 @@ describe('RoomSceneEnv', () => {
       const tag = cushionedSofa();
       const y = env.planWorld()!.seatSurfaceY!('sofa', tag.position[0], tag.position[2]);
       expect(y).toBeCloseTo(stage.room.objects.find((o) => o.id === 'sofa')!.position[1] + 0.4, 6);
+    });
+  });
+
+  describe('seat pose', () => {
+    /** A full stub avatar standing at the origin; the animation rewrites `animated` onto its bones each frame. */
+    function seatedAvatar(hipsY: number) {
+      const { rig: poseRig, humanoid } = buildStubAvatar();
+      const body: AvatarRig = {
+        scene: poseRig.scene,
+        baseRotationY: 0,
+        humanoid,
+        restHipsHeight: 0.95,
+        vrm0: false,
+      };
+      const standing = poseRig.readPose();
+      const animated = seatedPose(poseRig, hipsY);
+      const play = (pose = animated) => {
+        poseRig.writePose(pose);
+        env.step(1 / 60);
+        env.solveContact(1 / 60);
+      };
+      return { body, poseRig, animated, standing, play };
+    }
+
+    it('lands a sit on the solved pose: the root moves with the solve, not the seat fit, and stand-up gives it all back', () => {
+      const { body, poseRig, animated, standing, play } = seatedAvatar(0.3);
+      env = new RoomSceneEnv({ stage: () => stage, rig: () => body });
+      env.approachSeat('sofa');
+      env.setStreamPlaying(true);
+      play();
+      env.setSeatEndPose('sofa', animated);
+      for (let i = 0; i < 120; i += 1) play();
+      env.setSeat('sofa');
+      env.setStreamPlaying(false);
+      for (let i = 0; i < 60; i += 1) play();
+      // The sunk pelvis was raised by the solve (the seat fit alone is clamped to 0.3 m; the solve needs 0.25 or so).
+      const lifted = body.scene.position.y;
+      expect(lifted).toBeGreaterThan(0.15);
+      expect(poseRig.readPose().bones.leftUpperLeg).not.toEqual(animated.bones.leftUpperLeg);
+      // Steady: nothing drifts or piles up while seated.
+      for (let i = 0; i < 120; i += 1) play();
+      expect(body.scene.position.y).toBeCloseTo(lifted, 6);
+      env.clearSeat();
+      for (let i = 0; i < 180; i += 1) play(standing);
+      expect(body.scene.position.y).toBeCloseTo(0, 3);
+      expect(poseRig.readPose().bones.leftUpperLeg).toEqual(standing.bones.leftUpperLeg);
+    });
+
+    it('puts the solve in the motion trace snapshot and refuses an end pose it cannot solve', () => {
+      const { body, animated } = seatedAvatar(0.3);
+      env = new RoomSceneEnv({ stage: () => stage, rig: () => body });
+      expect(() => env.setSeatEndPose('sofa', animated)).toThrow(/not ready/);
+      env.approachSeat('sofa');
+      env.setSeatEndPose('sofa', animated);
+      const snapshot = (
+        env as unknown as {
+          contactSnapshot(rig: AvatarRig, contact: object, reason: string): unknown;
+        }
+      ).contactSnapshot(body, { traceSnapshot: () => ({}) }, 'sample');
+      expect(snapshot).toMatchObject({
+        seatPose: { bodyMoveM: expect.any(Number), residual: { furniturePen: expect.any(Number) } },
+      });
     });
   });
 

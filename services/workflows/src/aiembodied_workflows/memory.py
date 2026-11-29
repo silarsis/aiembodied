@@ -6,6 +6,7 @@ import uuid
 from typing import Any
 
 import httpx
+from aiembodied_diagnostics import trace_headers
 
 
 class MemoryError(Exception):
@@ -40,7 +41,7 @@ class MemoryClient:
         self, method: str, path: str, *, params: dict | None = None, json: Any = None, allow_404: bool = False
     ) -> Any:
         try:
-            resp = await self._http.request(method, path, params=_clean(params), json=json)
+            resp = await self._http.request(method, path, params=_clean(params), json=json, headers=trace_headers())
         except httpx.HTTPError as exc:
             raise MemoryError(f"memory engine unreachable: {exc}") from exc
         if resp.status_code == 404 and allow_404:

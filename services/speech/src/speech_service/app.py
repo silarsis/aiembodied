@@ -170,7 +170,17 @@ def create_app(
         with stt_lock:
             text = transcriber.transcribe(audio, language) if seconds > 0 else ""
         elapsed = time.perf_counter() - started
-        log.info("stt %.2f s audio in %d ms: %r", seconds, _ms(elapsed), text[:80])
+        log.info(
+            "stt %.2f s audio in %d ms: %r",
+            seconds,
+            _ms(elapsed),
+            text[:80],
+            extra={
+                "diagnostic_message": "Speech transcription completed",
+                "diagnostic_fields": {"durationMs": _ms(elapsed)},
+                "diagnostic_attributes": {"audioSeconds": seconds},
+            },
+        )
         return {"text": text, "timings": {"audio_ms": _ms(seconds), "transcribe_ms": _ms(elapsed)}}
 
     @app.post("/v1/tts")

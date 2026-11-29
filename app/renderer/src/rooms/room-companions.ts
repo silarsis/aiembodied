@@ -34,6 +34,7 @@ export class RoomCompanions {
     root: THREE.Object3D | null,
     humanoid?: AvatarRig['humanoid'] | null,
     restHipsHeight = 0,
+    vrm0 = false,
   ): void {
     if (!root) {
       this.entries.delete(id);
@@ -53,7 +54,7 @@ export class RoomCompanions {
       soleLift: measureSoleLift(root),
       naturalHeight: measureAvatarHeight(root),
       rig: humanoid
-        ? { scene: root, baseRotationY: root.rotation.y, humanoid, restHipsHeight }
+        ? { scene: root, baseRotationY: root.rotation.y, humanoid, restHipsHeight, vrm0 }
         : null,
     });
   }
