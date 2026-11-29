@@ -46,7 +46,8 @@ As of 2026-11-29. The design below is the target; this section says what runs no
 - **Agent tap**: `ObserverAccess` serves `/v1/diagnostics/{capabilities,snapshot,query,trace,watch,health}` on the
   room hub listener, loopback only, behind scoped bearer credentials (hashes in the key store) that the Recording
   section creates and revokes; the tap is off until enabled there. `app/main/scripts/diagnostics-mcp.mjs` is the
-  MCP/stdio adapter (`AIEMBODIED_DIAGNOSTICS_TOKEN`, optional `AIEMBODIED_DIAGNOSTICS_URL`).
+  MCP/stdio adapter (`AIEMBODIED_DIAGNOSTICS_TOKEN`, optional `AIEMBODIED_DIAGNOSTICS_URL`). How to use it as an agent:
+  [Reading diagnostics as an agent](./diagnostics-for-agents.md).
 
 Not built yet: satellite collection and forwarding, Switchboard prune-gap detection, external-server and job-output
 adapters, per-producer acknowledgement of capture changes, and remote (non-loopback) observation.
