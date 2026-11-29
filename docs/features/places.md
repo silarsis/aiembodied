@@ -113,7 +113,7 @@ The hub writes `place.paired`, `place.online`, `place.offline`, `place.revoked` 
 ### Security
 
 - The server listens only on `127.0.0.1` and on this PC's own Tailscale addresses (100.64.0.0/10). Never `0.0.0.0`. It checks again every 60 s, because Tailscale may come up after the app.
-- It runs only while a PC is paired or a code is active. `ROOM_HUB_ENABLED=1` keeps it on, `ROOM_HUB_ENABLED=0` keeps it off. `ROOM_HUB_PORT` changes the port (default 8791).
+- It runs only while a PC is paired or a code is active (or on loopback alone while the diagnostics tap is on). `ROOM_HUB_ENABLED=1` keeps it on, `ROOM_HUB_ENABLED=0` keeps it off. `ROOM_HUB_PORT` changes the port (default 8791).
 - Every connection must send the device token. Only the SHA-256 is stored, and the compare takes constant time.
 - Every connection from another PC must also pass a Tailscale check (`tailscale whois --json <ip>`): the peer's node name must be the one recorded at pairing, and its login must be the login of bija's own node. If the Tailscale command is missing or fails, the peer is refused. A satellite on bija itself (127.0.0.1) skips the check, for testing.
 - A satellite can only call the channels in `room-hub/allowlist.ts`: read-only fetches for drawing a room and avatars, plus `places:*`. Settings, models, keys, coding, generation, uploads, deletes and `app:*` are never allowed.

@@ -43,6 +43,7 @@ interface ObservationReadApi {
 export class ObserverAccess {
   private enabled = false;
   private activeWatches = 0;
+  private readonly enabledListeners = new Set<() => void>();
 
   constructor(
     private readonly secrets: SecretStore,
@@ -95,6 +96,18 @@ export class ObserverAccess {
     this.enabled = enabled;
     await this.secrets.setSecret(ENABLED_KEY, String(enabled));
     await this.api.setObserverEnabled(enabled);
+    for (const listener of this.enabledListeners) listener();
+  }
+
+  /** Whether requests are served now: the saved setting after `initialize`, then each `setEnabled`. */
+  accepting(): boolean {
+    return this.enabled;
+  }
+
+  /** Calls `listener` after each `setEnabled`; returns the unsubscribe. */
+  onEnabledChanged(listener: () => void): () => void {
+    this.enabledListeners.add(listener);
+    return () => this.enabledListeners.delete(listener);
   }
 
   async handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
@@ -261,8 +274,9 @@ export class ObserverAccess {
 function validateScope(scope: ObserverScope): ObserverScope {
   const avatarId = scope.avatarId?.trim().slice(0, 80);
   const sourceId = scope.sourceId?.trim().slice(0, 160);
-  if (Boolean(avatarId) === Boolean(sourceId))
-    throw new Error('Choose exactly one avatar or source scope for this observer.');
+  // Neither means every source; both would be an empty intersection nobody means to ask for.
+  if (avatarId && sourceId)
+    throw new Error('Choose an avatar or a source for this observer, not both.');
   if (avatarId && !/^[a-zA-Z0-9_-]+$/.test(avatarId))
     throw new Error('Choose one valid avatar id for this observer.');
   if (sourceId && !/^[a-zA-Z0-9_.:-]+$/.test(sourceId))
@@ -381,7 +395,7 @@ function isObserverScope(value: unknown): value is ObserverScope {
     return false;
   const hasAvatar = 'avatarId' in value && typeof value.avatarId === 'string';
   const hasSource = 'sourceId' in value && typeof value.sourceId === 'string';
-  return hasAvatar !== hasSource && typeof value.detail === 'boolean';
+  return !(hasAvatar && hasSource) && typeof value.detail === 'boolean';
 }
 
 function isLoopback(address: string): boolean {
@@ -412,7 +426,9 @@ function strictOneOf<const T extends readonly string[]>(
 function scopedHealth(health: DiagnosticHealth, scope: ObserverScope): Record<string, unknown> {
   const sources = scope.sourceId
     ? health.sources.filter((source) => source.sourceId === scope.sourceId)
-    : [];
+    : scope.avatarId
+      ? []
+      : health.sources;
   return {
     status: health.status,
     sources,
