@@ -54,8 +54,11 @@ export type ActKind = (typeof ACT_KINDS)[number];
 
 /** How long a think waits for a live conversation to end before it gives up with code "busy". */
 export const THINK_BUSY_WAIT_MS = 60_000;
-/** A think that has not finished by now fails (the service gives up at 180 s). */
-export const THINK_TIMEOUT_MS = 170_000;
+/**
+ * A think that has not finished by now fails (the service gives up at 600 s). Thinks run on Deep
+ * thought's model, which can be slow and queue behind reading on one slot; nobody waits on them.
+ */
+export const THINK_TIMEOUT_MS = 590_000;
 /** At most this many tool calls in one think. */
 export const THINK_MAX_TOOL_CALLS = 8;
 /** An ask or a confirm tool waits at most this long when the act has no deadline. */

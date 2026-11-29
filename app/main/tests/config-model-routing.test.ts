@@ -97,7 +97,7 @@ describe('model routing', () => {
       routes: { llm: { server: 'gpu', model: 'chatty', backups: [{ server: 'openai' }] } },
     });
     expect(followsLlm.routes.deep).toEqual(followsLlm.routes.llm);
-    // Pointing Deep thought elsewhere takes Idle thoughts with it, and leaves Conversation alone.
+    // Pointing Deep thought elsewhere leaves Conversation and Idle thoughts (15 s limit) where they are.
     const own = resolveModelRouting(builtIns(), base, {
       servers,
       routes: {
@@ -106,7 +106,7 @@ describe('model routing', () => {
       },
     });
     expect(own.routes.deep).toEqual({ server: 'local-deep-llm', model: 'inkling' });
-    expect(own.routes.idle).toEqual(own.routes.deep);
+    expect(own.routes.idle).toEqual({ server: 'gpu', model: 'chatty' });
     expect(own.routes.llm).toEqual({ server: 'gpu', model: 'chatty' });
     expect(routeTargets(own, 'deep')[0].server.url).toBe('http://127.0.0.1:1238/v1');
     expect(USE_SERVER_TYPES.deep).toEqual(['chat', 'openai']);
@@ -124,7 +124,7 @@ describe('model routing', () => {
     expect(routeTargets(leased, 'deep').map(({ server, model }) => [server.url, model])).toEqual([
       ['http://127.0.0.1:41238/v1', 'inkling'],
     ]);
-    expect(leased.routes.idle.server).toBe('local-deep-llm');
+    expect(leased.routes.deep.server).toBe('local-deep-llm');
   });
 
   it('lets Idle thoughts follow Thinking until they are pointed elsewhere, and take a smaller model', () => {

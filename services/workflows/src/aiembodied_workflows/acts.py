@@ -14,7 +14,7 @@ from .timeutil import iso_z
 
 ACT_TIMEOUTS: dict[str, float] = {
     "context": 15,
-    "think": 180,
+    "think": 600,
     "say": 15,
     "tool": 3600,
     "ask": 6 * 3600,
