@@ -85,7 +85,7 @@ The service has its own settings (sleep hours, quiet hours, time zone); see `ser
 
 - Only one `think` or `tool` act runs at a time across avatars. A `think` waits up to 60 seconds for a live
   conversation to end, then answers `busy`; a voice turn that starts stops a `think` in progress.
-- `think` runs on the Deep thought model (`VoiceEngines.deep`, see [models-and-servers.md](models-and-servers.md)), not the conversation model, so thinking never competes with a voice turn when they sit on different servers.
+- `think` runs on the Deep thought model (`VoiceEngines.deep`, see [models-and-servers.md](models-and-servers.md)), not the conversation model, so thinking never competes with a voice turn when they sit on different servers. A `think` may take up to 590 s in the app (the service gives up at 600 s), because a deep model can be slow and one slot queues thinks behind reading.
 - `think` ignores `maxTokens`: the chat client has no such setting.
 - The `ask` and confirm-tool cards wait as long as the act deadline (up to 6 hours); nobody answering counts as "no".
 - Sleep state is not saved by the app.

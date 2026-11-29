@@ -21,7 +21,7 @@ export const MODEL_USES: UseInfo[] = [
     id: 'deep',
     group: 'Talking',
     name: 'Deep thought',
-    what: 'Slow, careful thinking an avatar does on its own: agent-time thinks, reading, idle actions, research. Not used while talking. It starts out on the same model as Conversation; pick a bigger one here. A model on the controller’s deep-llm backend leaves Conversation’s model free to answer you.',
+    what: 'Slow, careful thinking an avatar does on its own: agent-time thinks, reading, research. Not used while talking. It starts out on the same model as Conversation; pick a bigger one here. A model on the controller’s deep-llm backend leaves Conversation’s model free to answer you.',
   },
   { id: 'tts', group: 'Talking', name: 'Speaking', what: 'Reads the replies aloud.' },
   { id: 'motion', group: 'Talking', name: 'Moving', what: 'Body movement while the avatar talks.' },
@@ -75,7 +75,7 @@ export const MODEL_USES: UseInfo[] = [
     id: 'idle',
     group: 'Rooms',
     name: 'Idle thoughts',
-    what: 'Picks what the avatar does next on its own in a 3D room when nobody is talking. It is also the fallback for Quick decisions when Laya is off or not answering. It starts out on the same model as Deep thought; a small, fast model is enough.',
+    what: 'Picks what the avatar does next on its own in a 3D room when nobody is talking. It is also the fallback for Quick decisions when Laya is off or not answering. It starts out on the same model as Conversation and has 15 s to answer, so keep it on a small, fast model.',
   },
   {
     id: 'decide',

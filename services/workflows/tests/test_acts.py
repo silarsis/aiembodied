@@ -55,7 +55,7 @@ async def test_deadline_is_now_plus_the_act_timeout():
     sb = FakeSwitchboard(["done"], {"ok": True, "result": {}})
     t0 = datetime(2026, 11, 26, 1, 0, 0, tzinfo=timezone.utc)
     await acts.run_act(client(sb), "echo", "think", {"prompt": "hi"}, now=lambda: t0, sleep=no_sleep)
-    assert sb.posted[0]["txn"]["deadline"] == "2026-11-26T01:03:00.000Z"
+    assert sb.posted[0]["txn"]["deadline"] == "2026-11-26T01:10:00.000Z"
     assert acts.act_timeout("ask") == 6 * 3600 and acts.act_timeout("tool") == 3600 and acts.act_timeout("say") == 15
 
 

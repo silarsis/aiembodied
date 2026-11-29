@@ -1,6 +1,6 @@
 /**
  * "Idle thoughts": one small chat completion that picks what the avatar does next on its own in a
- * room. It goes to the server the `idle` use of Models and servers names (Deep thought's by default),
+ * room. It goes to the server the `idle` use of Models and servers names (Conversation's by default),
  * with that use's backups, and gets no history, no memory and no tools. Any failure gives null and
  * the renderer picks at random instead, so the avatar never freezes.
  */

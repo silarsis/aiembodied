@@ -497,14 +497,13 @@ export function resolveModelRouting(
     };
     const usable =
       saved && (fits(saved.server) || (USES_THAT_CAN_BE_OFF.includes(use) && saved.server === ''));
-    // Deep thought and Room layout and Animation clips follow Thinking, and Idle thoughts follows Deep
-    // thought (server, model and, where the use has them, backups) until they are pointed somewhere else.
+    // Deep thought, Idle thoughts, Room layout and Animation clips follow Conversation (server, model
+    // and, where the use has them, backups) until they are pointed somewhere else. Idle thoughts has a
+    // 15 s limit, too short to wait behind Deep thought's slow model.
     const follows =
-      use === 'deep' || use === 'scenelayout' || use === 'clips'
+      use === 'deep' || use === 'idle' || use === 'scenelayout' || use === 'clips'
         ? routes.llm
-        : use === 'idle'
-          ? routes.deep
-          : undefined;
+        : undefined;
     const base = usable ? saved : (follows ?? defaults[use]);
     const primary = base.server;
     const seen = new Set([primary]);
