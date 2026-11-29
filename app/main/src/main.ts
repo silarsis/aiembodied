@@ -234,6 +234,8 @@ import {
 } from './tools/web-search.js';
 import { registerMCPHandlers } from './mcp/ipc-handlers.js';
 import { GpuMemoryReader } from './diagnostics/gpu-memory.js';
+import { DiagnosticsRuntime } from './diagnostics/runtime.js';
+import { listenForPreloadLogs } from './diagnostics/preload-log.js';
 import { PushToTalkShortcut } from './talk/push-to-talk.js';
 import type { TalkTriggerEvent } from './shared/talk/types.js';
 
@@ -275,41 +277,11 @@ let satelliteActivity: ActivityMonitor | null = null;
 
 const secretStore = isProduction ? new KeytarSecretStore('aiembodied') : new InMemorySecretStore();
 const { logger } = initializeLogger();
+let diagnosticsRuntime: DiagnosticsRuntime | null = null;
 // Verbose motion/contact trace for analysing sitting problems (AIEMBODIED_MOTION_TRACE=1 or the Status setting).
 const motionTrace = new MotionTraceSink({ directory: path.join(app.getPath('userData'), 'logs') });
-// Register a preload diagnostics channel as early as possible to catch messages during renderer bootstrap
-try {
-  ipcMain.on(
-    'diagnostics:preload-log',
-    (
-      _event,
-      payload: { level?: string; message?: string; meta?: Record<string, unknown>; ts?: number },
-    ) => {
-      const level = (typeof payload?.level === 'string' ? payload.level : 'info').toLowerCase();
-      const message =
-        typeof payload?.message === 'string' ? payload.message : 'preload-diagnostics';
-      const meta: Record<string, unknown> = {
-        from: 'preload',
-        ...(payload?.meta ?? {}),
-        ...(typeof payload?.ts === 'number' ? { ts: payload.ts } : {}),
-      };
-
-      if (level === 'debug') {
-        logger.debug(message, meta);
-      } else if (level === 'warn') {
-        logger.warn(message, meta);
-      } else if (level === 'error') {
-        logger.error(message, meta);
-      } else {
-        logger.info(message, meta);
-      }
-    },
-  );
-} catch (error) {
-  const message = error instanceof Error ? error.message : String(error);
-  // Logging not yet configured would be unusual here, but fall back to console
-  console.warn('Failed to register early preload diagnostics channel', message);
-}
+// Before any window loads, so renderer bootstrap messages are kept.
+listenForPreloadLogs((channel, listener) => ipcMain.on(channel, listener), logger);
 
 const diagnostics = createAppDiagnostics({ logger });
 let mainWindow: BrowserWindow | null = null;
@@ -1583,7 +1555,12 @@ function registerIpcHandlers(
     applyProviderSettings: applySettings,
     refreshPoseGenerationService: () => refreshPoseGenerationService(manager),
   });
-  registerDiagnosticsIpc({ handle: handleIpc, on: onIpc, logger, manager, gpuMemoryReader });
+  registerDiagnosticsIpc({
+    handle: handleIpc,
+    manager,
+    gpuMemoryReader,
+    runtime: diagnosticsRuntime,
+  });
   registerCodingIpc({
     handle: handleIpc,
     manager,
@@ -2144,6 +2121,11 @@ if (!gotLock) {
   logger.warn('Another instance of aiembodied is already running. Quitting.');
   app.quit();
 } else {
+  diagnosticsRuntime = new DiagnosticsRuntime({
+    userData: app.getPath('userData'),
+    logger,
+    spoolDirectory: process.env.AIEMBODIED_DIAGNOSTICS_SPOOL_DIR,
+  });
   logger.info('Primary instance lock acquired.');
   app.on('second-instance', () => {
     focusExistingWindow();
@@ -2151,6 +2133,7 @@ if (!gotLock) {
 }
 
 app.whenReady().then(async () => {
+  await diagnosticsRuntime?.initialize();
   if (satelliteMode && satelliteSettings) {
     // No services, models, speech, memory or hub: just the window, the link to bija and the room files.
     await startSatelliteMode(satelliteSettings);
@@ -2218,10 +2201,9 @@ app.whenReady().then(async () => {
 
   if (!switchboardBus) {
     if (process.env.SWITCHBOARD_ENABLED !== '0') {
-      switchboardClient = new SwitchboardClient({
-        baseUrl: process.env.SWITCHBOARD_URL?.trim() || 'http://127.0.0.1:8196',
-        logger,
-      });
+      const switchboardUrl = process.env.SWITCHBOARD_URL?.trim() || 'http://127.0.0.1:8196';
+      switchboardClient = new SwitchboardClient({ baseUrl: switchboardUrl, logger });
+      diagnosticsRuntime?.observeSwitchboard(switchboardUrl);
       switchboardBus = switchboardClient;
     } else {
       switchboardBus = new LocalOnlyBus(makeEventId);
@@ -2318,6 +2300,8 @@ app.whenReady().then(async () => {
         pushToTalk: pushToTalk.getStatus(),
       }),
       bus: () => switchboardBus,
+      diagnosticsObserver: (req, res, url) =>
+        diagnosticsRuntime?.observe(req, res, url) ?? Promise.resolve(false),
       onSatelliteMessage: (from, op) => {
         if (op.op === 'presence' || op.op === 'wake.heard')
           placePresence.onSatelliteOp(from.placeId, op);
@@ -2683,7 +2667,7 @@ app.whenReady().then(async () => {
         pick: (stage) => comfyPool.pick(stage),
         imageModel: () => {
           if (!avatarImageModels) throw new Error('Image models are unavailable.');
-          return avatarImageModels.resolve();
+          return avatarImageModels.resolveObjectModel();
         },
         geometryModel: () => {
           if (!avatarCharacterModels) throw new Error('3D models are unavailable.');
@@ -2718,7 +2702,7 @@ app.whenReady().then(async () => {
       pickComfy: (stage) => comfyPool.pick(stage),
       imageModel: () => {
         if (!avatarImageModels) throw new Error('Image models are unavailable.');
-        return avatarImageModels.resolve();
+        return avatarImageModels.resolveObjectModel();
       },
       geometryModel: () => {
         if (!avatarCharacterModels) throw new Error('3D models are unavailable.');
@@ -3070,6 +3054,8 @@ app.on('before-quit', async (event) => {
       logger.warn('Error during shutdown cleanup tasks', { error });
     }
   }
+
+  await diagnosticsRuntime?.close();
 
   logger.info('Application cleanup complete. Quitting now.');
   app.quit();

@@ -19,7 +19,7 @@ and the app works the same when it is not running.
 .\scripts\start.ps1                # http://127.0.0.1:8196, venv in .venv
 ```
 
-Or by hand: `pip install -e .[test]`, then `python -m switchboard [serve] [--host 127.0.0.1] [--port 8196]`
+Or by hand: `pip install -e ../diagnostics -e .[test]`, then `python -m switchboard [serve] [--host 127.0.0.1] [--port 8196]`
 (or `switchboard`). Tests: `pytest`. Needs Python 3.10+. It listens on `127.0.0.1` by default and has no
 authentication, so do not expose it.
 

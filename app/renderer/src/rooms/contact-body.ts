@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import type { Vec3 } from './pose-math.js';
 import type { PenetrationHit } from './room-physics.js';
 import { BUTTOCKS_BELOW_HIPS } from './seat-fit.js';
 import {
@@ -370,6 +371,39 @@ export class ContactBody {
   /** The lift currently added to the avatar root's y (metres). */
   get pelvisLift(): number {
     return this.shift.y.value;
+  }
+
+  /**
+   * The body capsules as the bones are now (world metres): pelvis, chest and every limb segment, with the radii
+   * the solver uses. Read-only; the sit lab measures penetrations with them.
+   */
+  capsulesNow(rig: {
+    scene: THREE.Object3D;
+    restHipsHeight: number;
+  }): Array<{ name: string; p0: THREE.Vector3; p1: THREE.Vector3; radius: number }> {
+    const rest = rig.restHipsHeight > 0 ? rig.restHipsHeight : REFERENCE_HIPS_HEIGHT;
+    this.factor = (rest / REFERENCE_HIPS_HEIGHT) * (rig.scene.scale.x || 1);
+    this.hips?.updateWorldMatrix(true, true);
+    return this.capsules.map((segment) => {
+      this.pose(segment);
+      return {
+        name: segment.name,
+        p0: segment.p0.clone(),
+        p1: segment.p1.clone(),
+        radius: segment.radius * this.factor,
+      };
+    });
+  }
+
+  /**
+   * Gives up the body shift without moving the root and returns it (world metres). For a pose that takes over
+   * placing the body (the seat pose solve): it keeps the shift as part of where the avatar stands and gives it back
+   * when it lets go.
+   */
+  handOverShift(): Vec3 {
+    const shift: Vec3 = [this.shift.x.value, this.shift.y.value, this.shift.z.value];
+    this.resetLift();
+    return shift;
   }
 
   /** Forgets the whole body shift without moving the root, for when the root has been put somewhere else. */

@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
+import type { Pose } from '../rooms/pose-math.js';
 
 export type AvatarAnimationIntent = 'play' | 'pose';
 
@@ -87,6 +88,11 @@ export interface AvatarAnimationRequest {
    * at once instead of fading it out, for a handover to the idle pose.
    */
   onEnd?: () => ClipEndAction;
+  /**
+   * Called once a streamed clip has been parsed, with the pose its last frame puts the body in. Not called for a
+   * clip that does not key the hips.
+   */
+  onEndPose?: (pose: Pose) => void;
   /** The clip starts where the previous one ended, so it is not blended in from the idle pose. */
   continuation?: boolean;
   /** Which avatar the request is for. Absent means 'echo'; an actor only consumes its own. */

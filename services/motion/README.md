@@ -41,12 +41,12 @@ git clone https://github.com/nv-tlabs/kimodo.git ..\..\..\kimodo
 uv venv --python $py .venv-ardy
 'numpy>=2' | Set-Content -Encoding ascii ardy-overrides.txt
 uv pip install --python .venv-ardy\Scripts\python.exe @rocm --override ardy-overrides.txt `
-  "torch[device-gfx1151]==2.12.0+rocm7.14.0" -e ..\..\..\ardy -e ".[test]"
+  "torch[device-gfx1151]==2.12.0+rocm7.14.0" -e ..\..\..\ardy -e ..\diagnostics -e ".[test]"
 
 # Kimodo venv (optional)
 uv venv --python $py .venv-kimodo
 uv pip install --python .venv-kimodo\Scripts\python.exe @rocm `
-  "torch[device-gfx1151]==2.12.0+rocm7.14.0" -e "..\..\..\kimodo[soma]" -e ".[test]"
+  "torch[device-gfx1151]==2.12.0+rocm7.14.0" -e "..\..\..\kimodo[soma]" -e ..\diagnostics -e ".[test]"
 ```
 
 Model weights download into the Hugging Face cache automatically on first start. They are not
@@ -89,7 +89,7 @@ Other flags:
 - `--model` picks a different checkpoint.
 - `--device cpu` runs the motion model on the CPU (slow).
 - `--no-postprocess` turns off Kimodo's foot-skate cleanup.
-- `--seed N` makes generation repeatable.
+- `--seed N` makes generation repeatable. A request's own `seed` field overrides it for that request (see API.md).
 - `--keep-warm SECONDS` (default 120; `0` turns it off): after that much idle time, the service
   runs a tiny generation so the weights stay resident. Without it, the first request after hours
   idle spent about 11 s re-loading the text encoder on bija, instead of about 0.15 s.

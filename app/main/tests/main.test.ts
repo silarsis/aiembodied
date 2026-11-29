@@ -51,7 +51,7 @@ const createAppDiagnosticsMock = vi.fn(() => ({
 vi.mock('../src/logging/app-diagnostics.js', () => ({
   createAppDiagnostics: createAppDiagnosticsMock,
 }));
-
+vi.mock('../src/diagnostics/runtime.js', () => import('./helpers/diagnostics-runtime-stub.js'));
 const loadMock = vi.fn();
 const getConfigMock = vi.fn();
 const getRendererConfigMock = vi.fn();

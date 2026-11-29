@@ -160,6 +160,20 @@ describe('ContactBody on the reading-room sofa', () => {
     }
   });
 
+  it('hands over the body shift without moving the root, and then has none to ease away', () => {
+    const avatar = seated(0.22, 75, 60);
+    const body = new ContactBody(avatar.humanoid);
+    run(avatar, body, 30, () => undefined, null);
+    const lift = body.pelvisLift;
+    expect(lift).toBeGreaterThan(0.005);
+    const rootY = avatar.scene.position.y;
+    const handed = body.handOverShift();
+    expect(handed[1]).toBeCloseTo(lift, 9);
+    expect(avatar.scene.position.y).toBe(rootY);
+    expect(body.pelvisLift).toBe(0);
+    expect(body.handOverShift()).toEqual([0, 0, 0]);
+  });
+
   it('eases the lift and the correction away once the animation leaves the furniture', () => {
     const avatar = seated(0.22, 75, 60);
     const body = new ContactBody(avatar.humanoid);

@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import logging
 
+from aiembodied_diagnostics import configure_diagnostics, instrument_http
+
 from .models import Config
 
 DEFAULT_PORT = 8196
@@ -44,6 +46,7 @@ def main(argv=None) -> int:
         return run(a.url, a.type, a.txn, a.since)
 
     logging.basicConfig(level=a.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    configure_diagnostics("switchboard", "switchboard")
 
     import uvicorn
 
@@ -53,7 +56,12 @@ def main(argv=None) -> int:
         logging.getLogger("switchboard").warning(
             "Listening on %s: anyone who can reach this port can read and publish every event.", a.host
         )
-    uvicorn.run(create_app(Config.from_env()), host=a.host, port=a.port, log_level=a.log_level.lower())
+    uvicorn.run(
+        instrument_http(create_app(Config.from_env()), "switchboard"),
+        host=a.host,
+        port=a.port,
+        log_level=a.log_level.lower(),
+    )
     return 0
 
 

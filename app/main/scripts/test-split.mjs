@@ -50,6 +50,7 @@ runTests('tests/runtime-paths.test.ts', 'Runtime Paths');
 runTests('tests/auto-launch*.test.ts', 'Auto Launch');
 runTests('tests/app-diagnostics.test.ts', 'App Diagnostics');
 runTests('tests/gpu-memory.test.ts', 'GPU Memory');
+runTests('tests/diagnostics*.test.ts', 'Diagnostics');
 runTests('tests/switchboard*.test.ts', 'Switchboard');
 runTests('tests/floor-*.test.ts', 'Floor');
 runTests('tests/metrics/*.test.ts', 'Metrics');

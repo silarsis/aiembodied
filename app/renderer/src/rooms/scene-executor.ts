@@ -28,6 +28,7 @@ import {
   type StreamEvent,
 } from './scene-actions.js';
 import type { LimbEnd } from './contact-body.js';
+import type { Pose } from './pose-math.js';
 import type { AvatarOccupancy } from './room-occupancy.js';
 import { bakedRootPose, worldToMotion, type RootPose } from './scene-frames.js';
 import type { Vec3 } from '../../../main/src/shared/rooms/types.js';
@@ -46,6 +47,8 @@ export interface ChunkHooks {
   continuation: boolean;
   onStart(): void;
   onEnd(): ClipEndAction;
+  /** Present on the last chunk of a sit: called with the pose the clip ends in, once it is parsed. */
+  onEndPose?(pose: Pose): void;
 }
 
 /** The motion service and animation playback, as the executor needs them. */
@@ -85,6 +88,8 @@ export interface SceneEnv {
   setSeat?(objectId: string): void;
   /** The avatar is standing (or getting up): let the seat fit ease away. */
   clearSeat?(): void;
+  /** The pose the sit on this object ends in is known: solve how the body lands on the seat and blend that in. */
+  setSeatEndPose?(objectId: string, pose: Pose): void;
   /** Whether a motion stream is playing for this avatar now (the seated head settle only runs while none is). */
   setStreamPlaying?(playing: boolean): void;
   /** Limb ends that are missing their animated place right now. Absent without a contact solver. */
@@ -189,6 +194,8 @@ const LIMB_NAME: Record<LimbEnd, string> = {
   rightHand: 'right hand',
 };
 const DEFAULT_CHUNK_SECONDS = 2;
+/** A chunk that ends within this of the stream's duration is its last (seconds). */
+const LAST_CHUNK_SLACK_S = 0.25;
 
 export class SceneActionExecutor {
   private env: SceneEnv | null = null;
@@ -392,12 +399,31 @@ export class SceneActionExecutor {
       endPose: chunk.endPose ?? null,
     }));
     const length = chunk.duration ?? DEFAULT_CHUNK_SECONDS;
+    const { outcome, repair, request } = stream.planned;
+    const landsOn =
+      outcome.posture === 'seated' &&
+      !repair &&
+      chunk.start + length >= request.duration - LAST_CHUNK_SLACK_S
+        ? outcome.seat.objectId
+        : null;
     this.bridge.playChunk(chunk, {
+      ...(landsOn ? { onEndPose: (pose: Pose) => this.landSeat(landsOn, pose) } : {}),
       continuation: chunk.index > 0 || stream.planned.request.continueFrom !== undefined,
       onStart: () => this.chunkStarted(stream, chunk.start, length),
       onEnd: () => this.chunkEnded(stream),
     });
     return true;
+  }
+
+  private landSeat(objectId: string, pose: Pose): void {
+    try {
+      this.env?.setSeatEndPose?.(objectId, pose);
+    } catch (error) {
+      console.warn(
+        '[scene-actions] could not solve the seated pose; the seat fit lands the sit',
+        error,
+      );
+    }
   }
 
   // -- Queue ----------------------------------------------------------------------------------

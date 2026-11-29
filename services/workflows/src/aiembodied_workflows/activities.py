@@ -91,6 +91,7 @@ class Activities:
                 req["kind"],
                 req.get("args") or {},
                 workflow_id=req.get("workflowId") or info.workflow_id or "",
+                workflow_attempt=info.attempt,
                 heartbeat=lambda: activity.heartbeat(req["kind"]),
             )
         except AppOffline as exc:

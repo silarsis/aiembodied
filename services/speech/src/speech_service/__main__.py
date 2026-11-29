@@ -6,6 +6,8 @@ import argparse
 import logging
 import os
 
+from aiembodied_diagnostics import configure_diagnostics, instrument_http
+
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="speech_service", description=__doc__)
@@ -59,6 +61,7 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
 
     logging.basicConfig(level=a.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    configure_diagnostics("speech", "speech_service")
 
     from .engines import ChatAudioTranscriber, FakeSynthesizer, FakeTranscriber, KokoroSynthesizer, WhisperTranscriber
 
@@ -89,7 +92,7 @@ def main(argv=None) -> None:
         Path(a.tts_models_dir) if a.tts_models_dir else default_models_dir(), token=os.environ.get("HF_TOKEN") or None
     )
     uvicorn.run(
-        create_app(transcriber, synthesizer, voice, language, models=models),
+        instrument_http(create_app(transcriber, synthesizer, voice, language, models=models), "speech"),
         host=a.host,
         port=a.port,
         log_level=a.log_level.lower(),

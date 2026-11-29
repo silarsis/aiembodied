@@ -21,6 +21,7 @@ import type {
 } from './animation-bus.js';
 import { LIVE_MOTION_SOURCE } from './live-motion.js';
 import { pinHipsHorizontal } from './hips-pinning.js';
+import { clipEndPose } from '../rooms/clip-end-pose.js';
 import { JumpDetector } from '../rooms/jump-detector.js';
 import { JointLimits } from './joint-limits.js';
 import { PoseBlend } from './pose-blend.js';
@@ -661,6 +662,11 @@ export class AvatarActor {
             return;
           }
           const clip = createClipFromVrma(vrm, result.animation, slug);
+          if (request.onEndPose) {
+            const endPose = clipEndPose(clip, vrm.humanoid);
+            if (endPose) request.onEndPose(endPose);
+            else console.warn('[vrm-avatar-renderer] a streamed clip keys no hips', { slug });
+          }
           if (request.source === LIVE_MOTION_SOURCE && !this.hasRoom()) {
             // 2D backdrop: the avatar stays on its spot, so drop the clip's horizontal hips travel.
             pinHipsHorizontal(clip, vrm.humanoid?.getNormalizedBoneNode('hips')?.name);

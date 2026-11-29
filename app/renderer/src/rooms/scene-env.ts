@@ -6,10 +6,17 @@ import type { ContactReport, SceneEnv } from './scene-executor.js';
 import type { RootPose } from './scene-frames.js';
 import type { RoomStage } from './room-stage.js';
 import type { RoomOccupancy } from './room-occupancy.js';
+import { JointLimits } from '../avatar/joint-limits.js';
 import { ContactBody, type ContactMiss } from './contact-body.js';
 import { measureRestLegLengths } from './leg-lengths.js';
 import { isMotionTraceEnabled, round, trace } from './motion-trace.js';
+import type { Pose } from './pose-math.js';
+import { PoseRig } from './pose-rig.js';
+import { destinationFor } from './seat-destination.js';
 import { easeOffset, seatOffsetTarget, seatedContactY } from './seat-fit.js';
+import { FrameMeasurer, restSelfOverlaps, type RestOverlaps } from './seat-measure.js';
+import { SeatPoseHold } from './seat-pose-hold.js';
+import { solveSeatPose } from './seat-pose-solve.js';
 
 /** The parts of the loaded avatar that scene actions need. */
 export interface AvatarRig {
@@ -20,6 +27,17 @@ export interface AvatarRig {
   humanoid: { getNormalizedBoneNode(name: string): THREE.Object3D | null | undefined };
   /** Standing pelvis height in the avatar's own metres. */
   restHipsHeight: number;
+  /** A VRM 0.x model, whose normalised bones keep that format's mirrored axes (see `JointLimits`). */
+  vrm0: boolean;
+}
+
+/** What the seat pose solve needs of one avatar, measured while it stands (see `RoomSceneEnv.approachSeat`). */
+interface SeatSolver {
+  rig: AvatarRig;
+  poseRig: PoseRig;
+  limits: JointLimits;
+  /** How much each checked pair of body parts overlaps in the avatar's standing pose. */
+  restOverlaps: RestOverlaps;
 }
 
 export interface SceneEnvHost {
@@ -77,6 +95,9 @@ export class RoomSceneEnv implements SceneEnv {
   private seatApproaching = false;
   /** The vertical offset currently added to the avatar root's y by the seat fit (metres). */
   private seatOffset = 0;
+  /** The solved landing of the current sit, once the motion's end pose is known; it replaces the seat fit. */
+  private seatHold: SeatPoseHold | null = null;
+  private seatSolver: SeatSolver | null = null;
   /** True while a motion stream is playing for this avatar. */
   private streamPlaying = false;
   private seatRig: AvatarRig | null = null;
@@ -194,6 +215,71 @@ export class RoomSceneEnv implements SceneEnv {
   approachSeat(objectId: string): void {
     this.seatId = objectId;
     this.seatApproaching = true;
+    this.prepareSeatSolver();
+  }
+
+  /**
+   * Called once the pose a sit ends in is known (while the clip is still playing): solves how the body lands on
+   * the seat and takes over from the seat fit and the contact solver's root shift.
+   */
+  setSeatEndPose(objectId: string, endPose: Pose): void {
+    const rig = this.host.rig();
+    const stage = this.host.stage();
+    const world = this.planWorld();
+    const tag = stage?.worldTag(objectId, 'sit');
+    const solver = this.seatSolver;
+    if (!rig || !stage || !world || !tag || !solver || solver.rig !== rig) {
+      throw new Error(
+        `cannot solve the seated pose on ${objectId}: the room or avatar is not ready`,
+      );
+    }
+    const dest = destinationFor(world, objectId);
+    const measurer = new FrameMeasurer(
+      solver.poseRig,
+      dest,
+      {
+        colliders: stage.collision,
+        surfaceAt: (x, z) => stage.surfaceHeightAt(objectId, x, z, tag.position[1]),
+      },
+      world.restLegLengths ?? null,
+      solver.restOverlaps,
+    );
+    // Aims at the pose the animation ends in, with the avatar's other bones as they stand now.
+    const base = solver.poseRig.readPose();
+    const solution = solveSeatPose({
+      rig: solver.poseRig,
+      dest,
+      measure: () => measurer.measure(),
+      limits: solver.limits,
+      endPose: { bones: { ...base.bones, ...endPose.bones }, hips: endPose.hips },
+    });
+    // The seat fit's lift and the contact solver's shift are part of where the root stands: the hold keeps them.
+    const shift = this.contact?.handOverShift() ?? [0, 0, 0];
+    const taken: Vec3 = [shift[0], shift[1] + this.seatOffset, shift[2]];
+    this.seatOffset = 0;
+    this.seatHold = new SeatPoseHold(solution, rig.humanoid, taken);
+    trace(this.host.avatarId ?? 'echo', 'seat-pose', () => ({
+      seatId: objectId,
+      ...this.seatPoseSnapshot(),
+    }));
+  }
+
+  /** The solved landing of the current sit as the motion trace shows it, or null while there is none. */
+  seatPoseSnapshot(): Record<string, unknown> | null {
+    return this.seatHold?.traceSnapshot() ?? null;
+  }
+
+  /** Measures the avatar while it still stands, so the solve knows which body overlaps are its own shape. */
+  private prepareSeatSolver(): void {
+    const rig = this.host.rig();
+    if (!rig || this.seatSolver?.rig === rig) return;
+    const poseRig = new PoseRig(rig);
+    this.seatSolver = {
+      rig,
+      poseRig,
+      limits: new JointLimits(rig.humanoid, rig.vrm0),
+      restOverlaps: restSelfOverlaps(poseRig.capsules()),
+    };
   }
 
   setSeat(objectId: string): void {
@@ -204,6 +290,7 @@ export class RoomSceneEnv implements SceneEnv {
   clearSeat(): void {
     this.seatId = null;
     this.seatApproaching = false;
+    this.seatHold?.release();
   }
 
   /** A motion stream starts or ends for this avatar; the seated head settle only runs while none plays. */
@@ -254,7 +341,7 @@ export class RoomSceneEnv implements SceneEnv {
       });
     for (const grip of this.grips.values()) if (grip.active) grip.update(deltaSeconds);
     this.easeCarried(deltaSeconds);
-    this.fitSeat(rig, deltaSeconds);
+    this.placeSeated(rig, deltaSeconds);
   }
 
   /**
@@ -288,9 +375,11 @@ export class RoomSceneEnv implements SceneEnv {
       this.carriedCache = [...this.carried.keys()];
       this.carriedDirty = false;
     }
+    // A solved seated pose already clears the furniture; the contact solver then only settles the head.
+    const placed = this.seatHold !== null && !this.seatHold.releasing;
     contact.update(
       rig,
-      stage.collision,
+      placed ? null : stage.collision,
       deltaSeconds,
       this.carriedCache,
       stage.debugNavmesh ? stage.group : null,
@@ -351,6 +440,7 @@ export class RoomSceneEnv implements SceneEnv {
       root: [r3(rig.scene.position.x), r3(rig.scene.position.z)],
       yawDeg: deg(rig.scene.rotation.y - rig.baseRotationY),
       seatFitOffset: r3(this.seatOffset),
+      seatPose: this.seatPoseSnapshot(),
       ...contact.traceSnapshot(),
       head: rotationOf('head'),
       neck: rotationOf('neck'),
@@ -419,21 +509,33 @@ export class RoomSceneEnv implements SceneEnv {
     }
   }
 
+  private seated(): boolean {
+    return this.seatId !== null && !this.seatApproaching;
+  }
+
+  /** The seated pose: the solved landing once there is one, otherwise the plain seat fit. */
+  private placeSeated(rig: AvatarRig | null, deltaSeconds: number): void {
+    if (this.seatRig !== rig) {
+      this.seatRig = rig;
+      this.seatOffset = 0;
+      this.seatHold = null;
+    }
+    if (!rig) return;
+    const hold = this.seatHold;
+    if (!hold) {
+      this.fitSeat(rig, deltaSeconds);
+      return;
+    }
+    hold.apply(rig.scene, deltaSeconds);
+    if (hold.finished) this.seatHold = null;
+  }
+
   /**
    * While seated, lifts or lowers the avatar root so its lowest seated contact rests on the measured seat
    * surface under the pelvis (see seat-fit.ts); eases back to the plain floor when the seat is cleared. The
    * offset is applied to the root's y as a delta, so everything else (walking, standing up) sees the floor.
    */
-  private seated(): boolean {
-    return this.seatId !== null && !this.seatApproaching;
-  }
-
-  private fitSeat(rig: AvatarRig | null, deltaSeconds: number): void {
-    if (this.seatRig !== rig) {
-      this.seatRig = rig;
-      this.seatOffset = 0;
-    }
-    if (!rig) return;
+  private fitSeat(rig: AvatarRig, deltaSeconds: number): void {
     let target = 0;
     if (this.seatId) {
       const stage = this.host.stage();
