@@ -188,7 +188,12 @@ export function createIntentRouter(options: IntentRouterOptions): IntentFunction
     options.clients?.(responseFormat) ??
     (options.routing && options.keyFor
       ? idleClients(
-          { routing: options.routing(), keyFor: options.keyFor, fetchFn: options.fetchFn },
+          {
+            routing: options.routing(),
+            keyFor: options.keyFor,
+            fetchFn: options.fetchFn,
+            use: 'llm',
+          },
           {
             temperature: INTENT_TEMPERATURE,
             maxTokens: INTENT_MAX_TOKENS,

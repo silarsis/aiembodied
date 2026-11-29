@@ -3,8 +3,9 @@
  * its LocalVoiceService talks with) and the same OpenAI-style tool calling, so the character sounds like itself.
  *
  * Two rules keep a live conversation from waiting behind a pursuit:
- * - Calls run one at a time across all pursuits (`LlmGate`, one by default), so a server with two slots
- *   (LOCAL_LLM_SLOTS) always has one left for a conversation turn.
+ * - Calls run one at a time per server across all pursuits (`LlmGate`, one by default), so a server with two slots
+ *   (LOCAL_LLM_SLOTS) always has one left for a conversation turn. The chat client is the Deep thought one, so
+ *   with a server of its own a pursuit doesn't touch the conversation's server at all.
  * - Every call takes the session's AbortSignal; when Kevin starts talking, the request is dropped at once.
  *
  * No Electron.
@@ -19,28 +20,40 @@ export const MAX_TOOL_RESULT_CHARS = 6000;
 /** Tokens are the server's setting; this bounds a runaway reply in characters. */
 const MAX_REPLY_CHARS = 4000;
 
-/** At most `limit` model calls at once, across every session. Waiting stops when the signal aborts. */
+/**
+ * At most `limit` model calls at once per server, across every session. Servers don't share places: a
+ * pursuit on the Deep thought server never holds up another server. Waiting stops when the signal aborts.
+ */
 export class LlmGate {
-  private active = 0;
-  private readonly waiting: Array<() => void> = [];
+  private readonly places = new Map<string, { active: number; waiting: Array<() => void> }>();
 
   constructor(private readonly limit = 1) {}
 
-  /** Runs `work` when a place is free. Rejects with the abort reason if the signal fires first. */
-  async run<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  /** Runs `work` when a place on `server` (its base URL) is free. Rejects with the abort reason if the signal fires first. */
+  async run<T>(server: string, signal: AbortSignal, work: () => Promise<T>): Promise<T> {
     signal.throwIfAborted();
-    await this.acquire(signal);
+    await this.acquire(server, signal);
     try {
       signal.throwIfAborted();
       return await work();
     } finally {
-      this.release();
+      this.release(server);
     }
   }
 
-  private acquire(signal: AbortSignal): Promise<void> {
-    if (this.active < this.limit) {
-      this.active += 1;
+  private place(server: string): { active: number; waiting: Array<() => void> } {
+    let place = this.places.get(server);
+    if (!place) {
+      place = { active: 0, waiting: [] };
+      this.places.set(server, place);
+    }
+    return place;
+  }
+
+  private acquire(server: string, signal: AbortSignal): Promise<void> {
+    const place = this.place(server);
+    if (place.active < this.limit) {
+      place.active += 1;
       return Promise.resolve();
     }
     return new Promise<void>((resolve, reject) => {
@@ -50,19 +63,20 @@ export class LlmGate {
         resolve();
       };
       const onAbort = (): void => {
-        const at = this.waiting.indexOf(grant);
-        if (at >= 0) this.waiting.splice(at, 1);
+        const at = place.waiting.indexOf(grant);
+        if (at >= 0) place.waiting.splice(at, 1);
         reject(signal.reason);
       };
-      this.waiting.push(grant);
+      place.waiting.push(grant);
       signal.addEventListener('abort', onAbort, { once: true });
     });
   }
 
-  private release(): void {
-    const next = this.waiting.shift();
+  private release(server: string): void {
+    const place = this.place(server);
+    const next = place.waiting.shift();
     if (next) next();
-    else this.active = Math.max(0, this.active - 1);
+    else place.active = Math.max(0, place.active - 1);
   }
 }
 
@@ -247,12 +261,11 @@ export class PursuitLlm {
         parameters: tool.inputSchema,
       },
     }));
-    return this.options.gate.run(signal, async () => {
+    const chat = this.options.chat();
+    return this.options.gate.run(chat.baseUrl, signal, async () => {
       const thinking = new ThinkFilter();
       let calls: Array<{ id: string; name: string; arguments: string }> = [];
-      for await (const part of this.options
-        .chat()
-        .streamChat(messages, { signal, tools: definitions })) {
+      for await (const part of chat.streamChat(messages, { signal, tools: definitions })) {
         if (part.type === 'tool_calls') calls = part.calls;
         else thinking.push(part.text);
         if (thinking.visible.length > MAX_REPLY_CHARS) break;

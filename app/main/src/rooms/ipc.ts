@@ -5,7 +5,11 @@ import { objectMakingAvailable } from './room-generation-setup.js';
 import type { RoomGenerationService } from './room-generation.js';
 import { ConfigManager } from '../config/config-manager.js';
 import { AicontrollerBridge } from '../aicontroller/bridge.js';
-import { BUILT_IN_SERVER_IDS, routeTargets } from '../shared/config/model-routing.js';
+import {
+  BUILT_IN_SERVER_IDS,
+  resolveDeepServer,
+  routeTargets,
+} from '../shared/config/model-routing.js';
 import type { HandleIpc } from '../ipc/handle-ipc.js';
 import type { Logger } from 'winston';
 
@@ -81,7 +85,7 @@ export function registerRoomsIpc(options: RoomsIpcOptions): void {
     )
       return null;
     return pickIdleActions(context as { system: string; user: string }, {
-      routing,
+      routing: resolveDeepServer(routing, aicontroller.deepUrl()),
       keyFor: (id) => manager.getServerKey(id),
       logger,
     });

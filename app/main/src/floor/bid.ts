@@ -97,7 +97,12 @@ export function createModelBid(options: ModelBidOptions): BidFunction {
       options.clients?.() ??
       (options.routing && options.keyFor
         ? idleClients(
-            { routing: options.routing(), keyFor: options.keyFor, fetchFn: options.fetchFn },
+            {
+              routing: options.routing(),
+              keyFor: options.keyFor,
+              fetchFn: options.fetchFn,
+              use: 'llm',
+            },
             { temperature: BID_TEMPERATURE, maxTokens: BID_MAX_TOKENS },
           )
         : []);

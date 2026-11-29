@@ -27,8 +27,6 @@ type Logger = Pick<Console, 'info' | 'warn'>;
 
 /** What the manager needs from an avatar's voice service. */
 export interface PursuitVoice {
-  /** The avatar's conversation model client. */
-  chat(): ChatClient;
   /** The last lines of its conversations, oldest first. */
   recentLines(count: number): string[];
 }
@@ -42,6 +40,8 @@ export interface PursuitManagerOptions {
     list(): RegisteredTool[];
     execute(toolId: string, params: unknown): Promise<ToolExecutionResult>;
   };
+  /** The Deep thought chat client a session reads with: reading is background work, not conversation. */
+  deepChat: () => ChatClient;
   /** The avatar's voice service; null when the voice is not set up yet. */
   voiceFor: (avatarId: string) => PursuitVoice | null;
   /** The avatar's personality text (no scene tags). */
@@ -187,7 +187,7 @@ export class PursuitManager {
       let toolCalls = 0;
       const maxCalls = this.options.maxToolCalls ?? MAX_TOOL_CALLS;
       const llm = new PursuitLlm({
-        chat: () => voice.chat(),
+        chat: () => this.options.deepChat(),
         gate: this.gate,
         system: () =>
           [this.options.persona(avatarId).trim(), readingGuidance(name, objectName)]

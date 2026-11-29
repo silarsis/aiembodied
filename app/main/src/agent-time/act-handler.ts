@@ -89,8 +89,8 @@ export interface AgentActDeps {
   };
   /** Queue an update for the avatar's inbox (mirror.noteQueued, or notifyAvatar when it has no mirror). */
   say: (avatarId: string, text: string, urgent: boolean, source: string) => void;
-  /** The avatar's own chat client, or null when its voice is not ready. */
-  chatFor: (avatarId: string) => ChatClient | null;
+  /** The Deep thought chat client: thinks happen on the avatar's own time, never on the conversation model. */
+  deepChat: () => ChatClient;
   /** The memory brief for the avatar, as prompt text; null when there is none. */
   brief: (avatarId: string) => Promise<string | null>;
   llmGate: LlmGate;
@@ -386,8 +386,6 @@ export class AgentActHandler {
     const toolsMode = args.tools === 'safe' ? 'safe' : 'none';
     if (args.tools !== undefined && args.tools !== 'safe' && args.tools !== 'none')
       throw new ActError('bad_args', 'tools must be "none" or "safe".');
-    const chat = deps.chatFor(avatarId);
-    if (!chat) throw new ActError('failed', "The avatar's voice is not ready.");
     if (!(await this.waitForQuiet(avatarId)))
       throw new ActError('busy', 'Kevin is talking with this avatar.');
 
@@ -414,7 +412,7 @@ export class AgentActHandler {
         .join('\n\n');
       let calls = 0;
       const llm = new PursuitLlm({
-        chat: () => chat,
+        chat: () => deps.deepChat(),
         gate: deps.llmGate,
         system: () => system,
         execute: (toolId, params) => deps.tools.execute(toolId, params, { avatarId }),

@@ -111,7 +111,7 @@ function setup(
     conversationActive: () => false,
     pursuits,
     say,
-    chatFor: () => overrides.chat ?? new FakeChat(() => ({ text: 'thought' })),
+    deepChat: () => overrides.chat ?? new FakeChat(() => ({ text: 'thought' })),
     brief: async () => 'Now: today.',
     llmGate: new LlmGate(1),
     tools: {

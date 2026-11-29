@@ -24,6 +24,7 @@ export function registerDiagnosticsIpc(options: DiagnosticsIpcOptions): void {
   // Status and diagnostics: GPU memory on this PC, split by the app's local servers.
   const GPU_SERVER_LABELS: Record<string, string> = {
     [BUILT_IN_SERVER_IDS.llm]: 'Language model',
+    [BUILT_IN_SERVER_IDS.deepLlm]: 'Deep thought model',
     [BUILT_IN_SERVER_IDS.speech]: 'Speech (TTS)',
     [BUILT_IN_SERVER_IDS.motion]: 'Motion',
     [BUILT_IN_SERVER_IDS.comfy]: 'ComfyUI',

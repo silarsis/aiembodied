@@ -561,6 +561,84 @@ describe('aicontroller leases for the other GPU servers', () => {
     });
   });
 
+  describe('Deep thought', () => {
+    const deepRouting = (model?: string) =>
+      routing({ routes: { deep: { server: 'local-deep-llm', ...(model ? { model } : {}) } } });
+
+    beforeEach(() => {
+      fake.models.push({
+        id: 'llm-ink',
+        kind: 'llm',
+        path: '/m/Inkling-Q4.gguf',
+        file_name: 'Inkling-Q4.gguf',
+        alias: 'inkling',
+      });
+    });
+
+    it('leases deep-llm with the picked model beside Echo’s, and leases again when the pick changes', async () => {
+      const b = bridge();
+      await b.start();
+      await b.ensureEcho();
+      expect(b.deepUrl()).toBeNull();
+
+      b.followDeepRoute(deepRouting('Inkling-Q4.gguf'));
+      await vi.waitFor(() => expect(b.deepUrl()).toBe(FAKE_BACKEND_URLS['deep-llm']));
+      expect(fake.leaseRequests.at(-1)).toMatchObject({ backend: 'deep-llm', model: 'llm-ink' });
+      expect(fake.active('echo-llm')).toHaveLength(1);
+      expect(b.status().line).toContain('deep-llm leased');
+
+      // The same route again changes nothing; another model releases and leases again.
+      b.followDeepRoute(deepRouting('Inkling-Q4.gguf'));
+      expect(fake.live('deep-llm')).toHaveLength(1);
+      b.followDeepRoute(deepRouting());
+      await vi.waitFor(() => expect(fake.leaseRequests.at(-1)?.model).toBeNull());
+      await vi.waitFor(() => expect(b.deepUrl()).not.toBeNull());
+      expect(fake.live('deep-llm')).toHaveLength(1);
+
+      // Pointing Deep thought elsewhere gives the lease back.
+      b.followDeepRoute(routing());
+      await vi.waitFor(() => expect(fake.live('deep-llm')).toHaveLength(0));
+      expect(b.deepUrl()).toBeNull();
+      await b.shutdown();
+    });
+
+    it('gives its lease back while ComfyUI needs the GPU and takes it again after', async () => {
+      const b = bridge();
+      await b.start();
+      b.followDeepRoute(deepRouting());
+      await vi.waitFor(() => expect(b.deepUrl()).not.toBeNull());
+      const handle = await b.acquire('comfyui');
+      expect(fake.live('deep-llm')).toHaveLength(0);
+      handle?.done();
+      await b.shutdown();
+    });
+
+    it('says in the status line when the controller has no deep-llm, and Deep thought has no URL', async () => {
+      fake.unknown.add('deep-llm');
+      const b = bridge();
+      await b.start();
+      await b.ensureEcho();
+      b.followDeepRoute(deepRouting());
+      await vi.waitFor(() => expect(b.status().line).toContain('deep-llm not on the controller'));
+      expect(b.status().line).toContain('Conversation model');
+      expect(b.deepUrl()).toBeNull();
+      await vi.waitFor(() =>
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining('no deep-llm backend'),
+          expect.anything(),
+        ),
+      );
+      await b.shutdown();
+    });
+
+    it('lists the controller’s LLM files for the model picker', async () => {
+      const b = bridge();
+      await b.start();
+      expect(await b.deepModelChoices()).toEqual(['Inkling-Q4.gguf']);
+      await b.shutdown();
+    });
+  });
+
   it('Echo’s turn says why its model is unloaded while ComfyUI works', async () => {
     const b = bridge();
     await b.start();

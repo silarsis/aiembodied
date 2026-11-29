@@ -276,17 +276,37 @@ describe('LlmGate', () => {
     const order: string[] = [];
     let release!: () => void;
     const first = gate.run(
+      'server',
       new AbortController().signal,
       () => new Promise<void>((resolve) => ((release = resolve), order.push('first start'))),
     );
     const controller = new AbortController();
-    const second = gate.run(controller.signal, async () => void order.push('second'));
-    const third = gate.run(new AbortController().signal, async () => void order.push('third'));
+    const second = gate.run('server', controller.signal, async () => void order.push('second'));
+    const third = gate.run(
+      'server',
+      new AbortController().signal,
+      async () => void order.push('third'),
+    );
     controller.abort();
     await expect(second).rejects.toBeDefined();
     release();
     await first;
     await third;
     expect(order).toEqual(['first start', 'third']);
+  });
+
+  it('gives each server its own places', async () => {
+    const gate = new LlmGate(1);
+    const order: string[] = [];
+    let release!: () => void;
+    const first = gate.run(
+      'conversation',
+      new AbortController().signal,
+      () => new Promise<void>((resolve) => (release = resolve)),
+    );
+    await gate.run('deep', new AbortController().signal, async () => void order.push('deep'));
+    expect(order).toEqual(['deep']);
+    release();
+    await first;
   });
 });

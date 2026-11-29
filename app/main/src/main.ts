@@ -530,7 +530,7 @@ const agentTime = agentTimeSettingsFromEnv(process.env);
 /** Who is asleep, and what each inbox saved quietly since the avatar spoke. */
 const agentSleep = new AgentSleep(logger);
 const quietSaves = new QuietSaves();
-/** One model call at a time across pursuits and agent thinking, so a conversation always has a slot. */
+/** One model call at a time per server across pursuits and agent thinking, so a conversation always has a slot. */
 const agentLlmGate = new LlmGate(1);
 let workflowsClient: WorkflowsClient | null = null;
 let agentActHandler: AgentActHandler | null = null;
@@ -1200,6 +1200,12 @@ function createVoiceService(avatarId: string): LocalVoiceService {
   });
 }
 
+/** The Deep thought model: the avatar's own thinking (agent time, reading), never a conversation turn. */
+function deepChat() {
+  if (!voiceEngines) throw new Error('The model settings are not loaded yet.');
+  return voiceEngines.deep;
+}
+
 async function applyProviderSettings(manager: ConfigManager): Promise<void> {
   const config = manager.getConfig();
   const { providers, models } = config;
@@ -1209,9 +1215,11 @@ async function applyProviderSettings(manager: ConfigManager): Promise<void> {
   const engines = buildVoiceEngines(models, (id) => manager.getServerKey(id), {
     logger,
     llmOverride,
+    deepUrl: aicontroller.deepUrl(),
   });
   voiceEngines = engines;
   voiceConfigManager = manager;
+  aicontroller.followDeepRoute(models);
   if (voiceServices) {
     voiceServices.configure(engines);
   } else {
@@ -1822,20 +1830,12 @@ function setupPursuits(store: MemoryStore): void {
   pursuitManager = new PursuitManager({
     stations: registry,
     tools,
+    deepChat,
     voiceFor: (avatarId) => {
       const service = getVoiceService(avatarId);
-      return service
-        ? { chat: () => service.chat(), recentLines: (count) => service.recentLines(count) }
-        : null;
+      return service ? { recentLines: (count) => service.recentLines(count) } : null;
     },
-    // The character's own prompt only (no scene tags): Echo's saved prompt, another's by avatarPersona().
-    persona: (avatarId) => {
-      if (avatarId === DEFAULT_AVATAR_ID) {
-        const key = characterPromptKey(DEFAULT_AVATAR_ID);
-        return (key ? store.getValue(key) : null)?.trim() ?? '';
-      }
-      return avatarPersona(avatarId).persona ?? '';
-    },
+    persona: avatarPersonaText,
     habits: (avatarId) => {
       const key = characterIdleHabitsKey(avatarId);
       return key ? normalizeIdleHabits(store.getValue(key)) : '';
@@ -1931,7 +1931,7 @@ function setupAgentTime(registry: ToolRegistry, broker: ApprovalBroker): void {
       if (mirror) mirror.noteQueued(text, urgent, source);
       else getVoiceService(avatarId)?.notify(text, { urgent, source });
     },
-    chatFor: (avatarId) => getVoiceService(avatarId)?.chat() ?? null,
+    deepChat,
     brief: (avatarId) => memoryEngine?.voiceFor(avatarId).brief() ?? Promise.resolve(null),
     llmGate: agentLlmGate,
     tools: registry,

@@ -105,7 +105,12 @@ export async function deliberate(
     options.clients ??
     (options.routing && options.keyFor
       ? idleClients(
-          { routing: options.routing, keyFor: options.keyFor, fetchFn: options.fetchFn },
+          {
+            routing: options.routing,
+            keyFor: options.keyFor,
+            fetchFn: options.fetchFn,
+            use: 'llm',
+          },
           { temperature: DELIBERATE_TEMPERATURE, maxTokens: DELIBERATE_MAX_TOKENS },
         )
       : []);

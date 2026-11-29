@@ -426,3 +426,37 @@ describe('buildVoiceEngines with the coder model standing in for Thinking', () =
     expect(swapped.llm.flavor).toBe('llama-server');
   });
 });
+
+describe('Deep thought chat', () => {
+  const routing = (deep?: { server: string; model?: string }) =>
+    resolveModelRouting(
+      builtInServers({ providers: DEFAULT_PROVIDER_SETTINGS, comfyUiBaseUrl: 'http://x' }),
+      defaultRoutes(DEFAULT_PROVIDER_SETTINGS),
+      deep ? { routes: { deep } } : {},
+    );
+
+  it('is Conversation’s model until Deep thought is pointed elsewhere', () => {
+    const engines = buildVoiceEngines(routing(), () => undefined);
+    expect(engines.deep.baseUrl).toBe(engines.llm.baseUrl);
+    const own = buildVoiceEngines(routing({ server: 'openai', model: 'gpt-4.1' }), () => 'key');
+    expect(own.deep).toMatchObject({ model: 'gpt-4.1', flavor: 'openai' });
+    expect(own.llm.flavor).toBe('llama-server');
+  });
+
+  it('runs on the deep-llm lease, and on the Conversation model with a warning without one', () => {
+    const deep = routing({ server: 'local-deep-llm', model: 'inkling-2-mini.gguf' });
+    const warn = vi.fn();
+    const leased = buildVoiceEngines(deep, () => undefined, {
+      deepUrl: 'http://127.0.0.1:41238/v1',
+      logger: { warn },
+    });
+    expect(leased.deep).toMatchObject({
+      baseUrl: 'http://127.0.0.1:41238/v1',
+      model: 'inkling-2-mini.gguf',
+    });
+    expect(warn).not.toHaveBeenCalled();
+    const fallback = buildVoiceEngines(deep, () => undefined, { logger: { warn } });
+    expect(fallback.deep.baseUrl).toBe(fallback.llm.baseUrl);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('deep-llm'));
+  });
+});

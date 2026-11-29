@@ -76,6 +76,21 @@ export function registerModelsIpc(options: ModelsIpcOptions): void {
             memoryEngine()?.client ?? null,
           );
         }
+        // The deep-llm backend only runs while leased: its models are the controller's LLM files.
+        if (server.id === BUILT_IN_SERVER_IDS.deepLlm) {
+          if (!aicontroller.inUse())
+            return {
+              status: 'down',
+              message: 'The Deep thought model server needs the model controller.',
+              models: {},
+              checkedAt: Date.now(),
+            };
+          return {
+            status: 'up',
+            models: { chat: await aicontroller.deepModelChoices() },
+            checkedAt: Date.now(),
+          };
+        }
         return probeModelServer(server, manager.getServerKey(server.id));
       }
       const draft = payload?.draft;
