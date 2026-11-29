@@ -44,8 +44,9 @@ As of 2026-11-29. The design below is the target; this section says what runs no
   credentials) sits at the end of the Status and diagnostics pop-up on bija. Satellites do not show it: the
   `diagnostics:*` channels are `unavailable` there.
 - **Agent tap**: `ObserverAccess` serves `/v1/diagnostics/{capabilities,snapshot,query,trace,watch,health}` on the
-  room hub listener, loopback only, behind scoped bearer credentials (hashes in the key store) that the Recording
-  section creates and revokes; the tap is off until enabled there. `app/main/scripts/diagnostics-mcp.mjs` is the
+  room hub listener, loopback only, behind bearer credentials (hashes in the key store) that the Recording
+  section creates and revokes; the tap is off until enabled there. A credential reads every source, or is scoped to
+  one avatar or one source. While the tap is on the hub listens on loopback even with no room paired. `app/main/scripts/diagnostics-mcp.mjs` is the
   MCP/stdio adapter (`AIEMBODIED_DIAGNOSTICS_TOKEN`, optional `AIEMBODIED_DIAGNOSTICS_URL`). How to use it as an agent:
   [Reading diagnostics as an agent](./diagnostics-for-agents.md).
 

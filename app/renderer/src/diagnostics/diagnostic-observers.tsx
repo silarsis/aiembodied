@@ -76,7 +76,7 @@ export function DiagnosticObservers({ api, active }: { api: ObserverBridge; acti
               <strong>{item.name}</strong> ·{' '}
               {[item.scope.avatarId, item.scope.sourceId, item.scope.placeId, item.scope.component]
                 .filter(Boolean)
-                .join(' / ')}{' '}
+                .join(' / ') || 'All sources'}{' '}
               · {item.scope.detail ? 'Captured content' : 'Metadata'}
             </span>
             <button

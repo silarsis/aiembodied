@@ -81,11 +81,20 @@ export interface RoomHubOptions {
   recheckMs?: number;
   logger?: Pick<Console, 'warn' | 'info' | 'debug'>;
   /** Scoped diagnostics observation API on the existing authenticated hub listener. */
-  diagnosticsObserver?: (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean>;
+  diagnosticsObserver?: DiagnosticsTap;
   /** Default `process.platform`. The firewall note is only for Windows. */
   platform?: NodeJS.Platform;
   /** Remembers that the firewall note was already shown on this PC, so it comes only the first time the hub listens. */
   firewallNoted?: { has(): boolean; mark(): void };
+}
+
+/** The diagnostics observer routes (ObserverAccess). */
+interface DiagnosticsTap {
+  /** False when the request is not one of its routes. */
+  handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean>;
+  /** True while agents may connect: the hub then listens on loopback even with no room paired. */
+  accepting(): boolean;
+  onEnabledChanged(listener: () => void): () => void;
 }
 
 /** Windows asks once whether Electron may use the network. For the hub the answer is Private only (never Public). */
@@ -183,6 +192,7 @@ export class RoomHub {
   private recheckTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private offPlaces: (() => void) | null = null;
+  private offObserver: (() => void) | null = null;
   private syncing: Promise<void> = Promise.resolve();
   private started = false;
   private firewallNote: string | null = null;
@@ -198,6 +208,8 @@ export class RoomHub {
     if (this.started) return;
     this.started = true;
     this.offPlaces = this.options.places.onChanged(() => this.pushPlaces());
+    this.offObserver =
+      this.options.diagnosticsObserver?.onEnabledChanged(() => void this.refresh()) ?? null;
     this.recheckTimer = setInterval(
       () => void this.refresh(),
       this.options.recheckMs ?? RECHECK_MS,
@@ -216,6 +228,8 @@ export class RoomHub {
     this.started = false;
     this.offPlaces?.();
     this.offPlaces = null;
+    this.offObserver?.();
+    this.offObserver = null;
     if (this.recheckTimer) clearInterval(this.recheckTimer);
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.pairingTimer) clearTimeout(this.pairingTimer);
@@ -249,7 +263,11 @@ export class RoomHub {
   }
 
   private desiredAddresses(): string[] {
-    if (!this.shouldRun()) return [];
+    if (!this.shouldRun()) {
+      const observing =
+        this.env.ROOM_HUB_ENABLED !== '0' && this.options.diagnosticsObserver?.accepting();
+      return observing ? ['127.0.0.1'] : [];
+    }
     const addresses = this.options.listenAddresses
       ? this.options.listenAddresses()
       : ['127.0.0.1', ...tailscaleAddresses()];
@@ -509,7 +527,7 @@ export class RoomHub {
     };
     try {
       const url = new URL(req.url ?? '/', 'http://hub');
-      if (await this.options.diagnosticsObserver?.(req, res, url)) return;
+      if (await this.options.diagnosticsObserver?.handle(req, res, url)) return;
       if (url.pathname === '/app' || url.pathname.startsWith(WEB_PREFIX)) {
         await this.handleWeb(req, res, url, reply);
         return;

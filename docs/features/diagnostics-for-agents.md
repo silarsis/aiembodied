@@ -9,19 +9,21 @@ that PC too. A cloud agent cannot reach it; use the raw files at the end of this
 
 ## 1. Turn the tap on
 
-1. The tap is served by the room hub listener (`127.0.0.1:8791`, `ROOM_HUB_PORT` changes it). The hub only runs
-   while a satellite is paired or a pairing code is active. If neither is true, put `ROOM_HUB_ENABLED=1` in the
-   repository `.env` and restart the app.
-2. In the app open Status and diagnostics, then Activity & Diagnostics → Recording → Agent observation access.
-3. Tick **Allow local agents to connect**. Until then every request gets `503 {"error":"observer-disabled"}`.
+1. In the app open Status and diagnostics, then Activity & Diagnostics → Recording → Agent observation access.
+2. Tick **Allow local agents to connect**. Until then every request gets `503 {"error":"observer-disabled"}`.
    The setting is remembered across restarts.
+
+The tap is served by the room hub listener on `127.0.0.1:8791` (`ROOM_HUB_PORT` changes it). While the tap is
+on, the hub listens on loopback even when no room is paired; it adds the Tailscale addresses only for paired
+rooms or an active pairing code. `ROOM_HUB_ENABLED=0` keeps the hub, and so the tap, off.
 
 ## 2. Create a credential
 
 In the same section fill in the form and press **Create read-only credential**. The token is shown once; copy
 it then. Only its SHA-256 is kept (in the key store), and **Revoke** deletes it at once, even mid-request.
 
-Each credential is scoped. Fill in exactly one of:
+Leave **Agent ID** and **Source** blank for a credential that reads every source; that is the usual choice for a
+coding agent. To narrow it, fill in one of them (not both):
 
 - **Agent ID**: one avatar's records (`avatarId`, e.g. `echo`).
 - **Source**: one source's records. The sources are `app` (main, preload and renderer logs, spans, activities),
@@ -29,8 +31,9 @@ Each credential is scoped. Fill in exactly one of:
   `service:coder`, `service:switchboard`, `service:workflows`) and `switchboard` (the event journal, metadata
   only).
 
-**Room** and **Component** narrow it further. There is no credential that sees every source; make one per source
-you need (at most 20). Source health in `health` and `snapshot` is only shown to source-scoped credentials.
+**Room** and **Component** narrow it further. At most 20 credentials exist at once. `health` and `snapshot` show
+every source's health to an all-sources credential, one source's to a source credential and none to an avatar
+credential.
 
 **Allow captured content** lets the credential ask for `detail` records (full prompts, transcripts, tool
 arguments) with `classification=detail`. Without that parameter every credential reads metadata records only, and
@@ -106,9 +109,9 @@ $since = [DateTimeOffset]::UtcNow.AddHours(-1).ToUnixTimeMilliseconds()
 Invoke-RestMethod "$base/query?sourceId=service:speech&level=warn&afterTime=$since" -Headers $h
 ```
 
-One voice turn or act: take `traceId` (or the activity `id`) from a snapshot record, then call `trace`. The
-credential's scope still applies, so an `app` credential sees the app's part of the trace and a
-`service:workflows` credential the workflow's part; use one credential per source to see the whole path.
+One voice turn or act, across the app and services: take `traceId` (or the activity `id`) from a snapshot
+record, then call `trace` with an all-sources credential. A narrower credential sees only its own part of the
+trace.
 
 ```powershell
 Invoke-RestMethod "$base/trace?id=<traceId>&limit=500" -Headers $h

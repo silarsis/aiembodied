@@ -113,6 +113,7 @@ interface Options {
   trustLoopback?: boolean;
   platform?: NodeJS.Platform;
   firewallNoted?: { has(): boolean; mark(): void };
+  diagnosticsObserver?: ConstructorParameters<typeof RoomHub>[0]['diagnosticsObserver'];
   handlers?: Record<
     string,
     (
@@ -163,6 +164,7 @@ async function startHub(options: Options = {}) {
     trustLoopback: options.trustLoopback,
     platform: options.platform,
     firewallNoted: options.firewallNoted,
+    diagnosticsObserver: options.diagnosticsObserver,
     port: 0,
     listenAddresses: () => ['127.0.0.1'],
     heartbeatTimeoutMs: options.heartbeatTimeoutMs,
@@ -214,6 +216,30 @@ describe('RoomHub', () => {
     expect(forced.hub.status().running).toBe(true);
     const off = await startHub({ env: { ROOM_HUB_ENABLED: '0' } });
     await off.hub.startPairing();
+    expect(off.hub.status().running).toBe(false);
+  });
+
+  it('listens on loopback only while the diagnostics tap accepts agents, unless ROOM_HUB_ENABLED=0', async () => {
+    let accepting = true;
+    const listeners: Array<() => void> = [];
+    const tap = {
+      handle: async () => false,
+      accepting: () => accepting,
+      onEnabledChanged: (listener: () => void) => {
+        listeners.push(listener);
+        return () => undefined;
+      },
+    };
+    const observed = await startHub({ diagnosticsObserver: tap });
+    expect(observed.hub.status().addresses).toEqual(['127.0.0.1']);
+    accepting = false;
+    listeners.forEach((listener) => listener());
+    await vi.waitFor(() => expect(observed.hub.status().running).toBe(false));
+
+    const off = await startHub({
+      env: { ROOM_HUB_ENABLED: '0' },
+      diagnosticsObserver: { ...tap, accepting: () => true },
+    });
     expect(off.hub.status().running).toBe(false);
   });
 

@@ -2300,8 +2300,7 @@ app.whenReady().then(async () => {
         pushToTalk: pushToTalk.getStatus(),
       }),
       bus: () => switchboardBus,
-      diagnosticsObserver: (req, res, url) =>
-        diagnosticsRuntime?.observe(req, res, url) ?? Promise.resolve(false),
+      diagnosticsObserver: diagnosticsRuntime?.observers,
       onSatelliteMessage: (from, op) => {
         if (op.op === 'presence' || op.op === 'wake.heard')
           placePresence.onSatelliteOp(from.placeId, op);

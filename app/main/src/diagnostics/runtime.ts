@@ -1,4 +1,3 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { Logger } from 'winston';
 import { KeytarSecretStore } from '../config/keytar-secret-store.js';
@@ -73,11 +72,6 @@ export class DiagnosticsRuntime {
       onError: collectorFailed,
     });
     this.switchboard.start();
-  }
-
-  /** The observer HTTP routes on the room hub; false when the request is not one of them. */
-  observe(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
-    return this.observers.handle(req, res, url);
   }
 
   async close(): Promise<void> {
