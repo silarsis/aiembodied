@@ -6,6 +6,7 @@ An embodied assistant: 3D VRM characters (Echo and others) who live in rooms on 
 Where to look:
 - How the system fits together, and where a new feature goes: [`docs/architecture.md`](docs/architecture.md). Read it before adding a feature, a service or an IPC channel.
 - How a feature works now: its doc in [`docs/features/`](docs/features/README.md), or the service's `README.md` under `services/`.
+- Logs, traces and activities from the running app and services: [`docs/features/diagnostics-for-agents.md`](docs/features/diagnostics-for-agents.md) (read-only tap on bija, token from the Recording panel, MCP adapter, raw log paths).
 - Why something is the way it is: [`docs/history/decisions.md`](docs/history/decisions.md), the dated decision log. Search it, don't read it whole.
 - Record a new decision in the feature's doc (create one if needed), not in this file. This file holds rules and orientation only.
 
