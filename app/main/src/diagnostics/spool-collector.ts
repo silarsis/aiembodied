@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { open, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { DiagnosticsService } from './diagnostics-service.js';
@@ -12,6 +13,7 @@ const SPOOL_FILES = [
   'diagnostics.jsonl',
 ];
 const READ_BUDGET_BYTES = 1024 * 1024;
+const FINGERPRINT_BYTES = 4096;
 const NEWLINE = 0x0a;
 
 type Ingest = Pick<DiagnosticsService, 'ingestBatch' | 'sourceCheckpoint' | 'reportSource'>;
@@ -31,7 +33,8 @@ interface Line {
 /**
  * Follows each owned Python service's JSONL spool (`<directory>/<service>/diagnostics.jsonl`) into
  * the diagnostics store. The checkpoint (file identity and byte offset) commits with each batch,
- * so a restart resumes where it stopped; rotation keeps the file identity, and a checkpointed file
+ * so a restart resumes where it stopped; rotation keeps the file identity (inode plus a
+ * first-line fingerprint), and a checkpointed file
  * that has rotated away is reported as a coverage gap.
  */
 export class SpoolCollector {
@@ -152,12 +155,35 @@ async function spoolFiles(folder: string): Promise<SpoolFile[]> {
     const file = path.join(folder, name);
     try {
       const info = await stat(file, { bigint: true });
-      found.push({ path: file, identity: info.ino.toString(), size: Number(info.size) });
+      const size = Number(info.size);
+      const identity = `${info.ino.toString()}:${await fingerprint(file, size)}`;
+      found.push({ path: file, identity, size });
     } catch (error) {
       if (!isMissing(error)) throw error;
     }
   }
   return found;
+}
+
+/**
+ * A hash of the file's first line, or of its first FINGERPRINT_BYTES when that line is longer.
+ * The inode alone is not enough: a deleted file's inode is reused at once (rotation drops the
+ * oldest backup), so a new file could take over an old checkpoint. Records carry unique ids, so
+ * the first line tells files apart, and it survives rotation's renames. A file with no complete
+ * first line yet has an empty fingerprint; nothing can have been checkpointed against it.
+ */
+async function fingerprint(file: string, size: number): Promise<string> {
+  const handle = await open(file, 'r');
+  try {
+    const buffer = Buffer.alloc(Math.min(size, FINGERPRINT_BYTES));
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    const newline = buffer.subarray(0, bytesRead).indexOf(NEWLINE);
+    if (newline < 0 && bytesRead < FINGERPRINT_BYTES) return '';
+    const head = buffer.subarray(0, newline < 0 ? bytesRead : newline);
+    return createHash('sha256').update(head).digest('hex').slice(0, 16);
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
