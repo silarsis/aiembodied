@@ -2,7 +2,7 @@
 
 Status: In Progress (phase 3: the body of reading, on top of phase 2, the character's own pursuit).
 
-Reading is something a character does because it wants to. It is not a tool Kevin triggers and not a feature of Echo alone: every character may read, on its own conversation model, so the notes sound like the one who wrote them.
+Reading is something a character does because it wants to. It is not a tool Kevin triggers and not a feature of Echo alone: every character may read, with its own persona on the Deep thought model (see [models-and-servers.md](models-and-servers.md); the conversation model stays free for talking), so the notes sound like the one who wrote them.
 
 A character in a room with a station (the Reading room's bookshelf holds the DAIR Academy papers library) may choose "read something at the bookshelf" when it is idle. From then on it asks itself what it wants to find out, searches the library with the station's tools, picks something, reads it, writes notes in its own voice, and decides whether to go on, stop, or tell Kevin about it. There is no daily budget: it reads as much as it feels like.
 
@@ -53,7 +53,7 @@ The Reading room has a dynamic `book` (0.22 x 0.03 x 0.16 m, grab tag) lying on 
 
 ## Lookups in a conversation (2026-11-22)
 
-Reading as a pursuit keeps using the station's individual tools (`PursuitManager.toolsAt`). Kevin's questions in a conversation do not: the conversation model is offered the station as ONE tool, `go_to_bookshelf` with a `question`, and the lookup runs a bounded loop with the station's tools on the same chat client (`stations/station-lookup.ts`, see [stations.md](./stations.md)). It uses the phase 1 body (walk to the shelf, browse gesture), not a seated reading session, and writes no reading notes. The pursuit's step and tool-call lines are logged (`Reading: step`, `Reading: tool call`).
+Reading as a pursuit keeps using the station's individual tools (`PursuitManager.toolsAt`). Kevin's questions in a conversation do not: the conversation model is offered the station as ONE tool, `go_to_bookshelf` with a `question`, and the lookup runs a bounded loop with the station's tools on the same chat client (the conversation model: it is part of a live turn, so it does not move to Deep thought) (`stations/station-lookup.ts`, see [stations.md](./stations.md)). It uses the phase 1 body (walk to the shelf, browse gesture), not a seated reading session, and writes no reading notes. The pursuit's step and tool-call lines are logged (`Reading: step`, `Reading: tool call`).
 
 ## Starting a session
 

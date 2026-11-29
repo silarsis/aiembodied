@@ -6,6 +6,7 @@ import {
   USE_SERVER_TYPES,
   builtInServers,
   defaultRoutes,
+  resolveDeepServer,
   resolveModelRouting,
   routeTargets,
   routeTargetsWithOverride,
@@ -85,6 +86,45 @@ describe('model routing', () => {
     expect(routing.routes.llm).toEqual({ server: 'local-llm', model: 'qwen-next-flash' });
     // Helpers use only their first server.
     expect(routing.routes.describe).toEqual({ server: 'local-llm' });
+  });
+
+  it('starts Deep thought on Conversation’s model, and Idle thoughts on Deep thought’s', () => {
+    const base = defaultRoutes(DEFAULT_PROVIDER_SETTINGS);
+    expect(base.deep).toEqual(base.llm);
+    const servers = [{ id: 'gpu', type: 'chat' as const, url: 'http://gpu:8000/v1' }];
+    const followsLlm = resolveModelRouting(builtIns(), base, {
+      servers,
+      routes: { llm: { server: 'gpu', model: 'chatty', backups: [{ server: 'openai' }] } },
+    });
+    expect(followsLlm.routes.deep).toEqual(followsLlm.routes.llm);
+    // Pointing Deep thought elsewhere takes Idle thoughts with it, and leaves Conversation alone.
+    const own = resolveModelRouting(builtIns(), base, {
+      servers,
+      routes: {
+        llm: { server: 'gpu', model: 'chatty' },
+        deep: { server: 'local-deep-llm', model: 'inkling' },
+      },
+    });
+    expect(own.routes.deep).toEqual({ server: 'local-deep-llm', model: 'inkling' });
+    expect(own.routes.idle).toEqual(own.routes.deep);
+    expect(own.routes.llm).toEqual({ server: 'gpu', model: 'chatty' });
+    expect(routeTargets(own, 'deep')[0].server.url).toBe('http://127.0.0.1:1238/v1');
+    expect(USE_SERVER_TYPES.deep).toEqual(['chat', 'openai']);
+  });
+
+  it('runs a use that starts on the unleased deep server on Conversation’s route, and on the lease once there is one', () => {
+    const base = defaultRoutes(DEFAULT_PROVIDER_SETTINGS);
+    const routing = resolveModelRouting(builtIns(), base, {
+      routes: { deep: { server: 'local-deep-llm', model: 'inkling' } },
+    });
+    const without = resolveDeepServer(routing, null);
+    expect(without.routes.deep).toEqual(routing.routes.llm);
+    expect(without.routes.idle).toEqual(routing.routes.llm);
+    const leased = resolveDeepServer(routing, 'http://127.0.0.1:41238/v1');
+    expect(routeTargets(leased, 'deep').map(({ server, model }) => [server.url, model])).toEqual([
+      ['http://127.0.0.1:41238/v1', 'inkling'],
+    ]);
+    expect(leased.routes.idle.server).toBe('local-deep-llm');
   });
 
   it('lets Idle thoughts follow Thinking until they are pointed elsewhere, and take a smaller model', () => {

@@ -72,6 +72,7 @@ export const ADDABLE_SERVER_TYPES: readonly ServerType[] = [
 
 export type UseId =
   | 'llm'
+  | 'deep'
   | 'stt'
   | 'tts'
   | 'motion'
@@ -90,6 +91,7 @@ export type UseId =
   | 'coding';
 export const USE_IDS: readonly UseId[] = [
   'llm',
+  'deep',
   'stt',
   'tts',
   'motion',
@@ -113,6 +115,8 @@ export const USES_THAT_CAN_BE_OFF: readonly UseId[] = ['search', 'memorymirror',
 /** The server types that can do each use. */
 export const USE_SERVER_TYPES: Record<UseId, readonly ServerType[]> = {
   llm: ['chat', 'openai'],
+  // Slow thinking the avatar does on its own: agent-time thinks, reading, idle actions, research.
+  deep: ['chat', 'openai'],
   stt: ['speech', 'transcribe', 'openai'],
   tts: ['speech', 'openai'],
   motion: ['motion', 'openai'],
@@ -139,6 +143,7 @@ export const USE_SERVER_TYPES: Record<UseId, readonly ServerType[]> = {
 /** Uses that try backup servers when the first one fails. The others use only their first server. */
 export const USES_WITH_BACKUPS: readonly UseId[] = [
   'llm',
+  'deep',
   'stt',
   'tts',
   'search',
@@ -153,6 +158,7 @@ export const USES_WITH_SPREAD: readonly UseId[] = ['image', 'mesh'];
 
 export const BUILT_IN_SERVER_IDS = {
   llm: 'local-llm',
+  deepLlm: 'local-deep-llm',
   speech: 'local-speech',
   motion: 'local-motion',
   comfy: 'local-comfy',
@@ -182,6 +188,8 @@ export const DEFAULT_CODER_MODEL = 'qwen3-coder-next';
 /** The llama-server that reads images (Qwen3-VL) while Describe the avatar needs it. */
 export const DEFAULT_VISION_URL = 'http://127.0.0.1:1237/v1';
 export const DEFAULT_VISION_MODEL = 'qwen3-vl';
+/** The controller's deep-llm backend: a second llama-server for Deep thought, so Echo's model stays free for conversation. */
+const DEFAULT_DEEP_LLM_URL = 'http://127.0.0.1:1238/v1';
 export const BRAVE_BASE_URL = 'https://api.search.brave.com';
 export const CIVITAI_BASE_URL = 'https://civitai.com';
 export const HUGGINGFACE_BASE_URL = 'https://huggingface.co';
@@ -268,6 +276,12 @@ export function builtInServers({
   });
   return [
     local(BUILT_IN_SERVER_IDS.llm, 'Language model on this PC', 'chat', providers.llm.localBaseUrl),
+    local(
+      BUILT_IN_SERVER_IDS.deepLlm,
+      'Deep thought model on this PC (needs the model controller)',
+      'chat',
+      DEFAULT_DEEP_LLM_URL,
+    ),
     local(
       BUILT_IN_SERVER_IDS.speech,
       'Speech service on this PC',
@@ -391,6 +405,8 @@ export function defaultRoutes(
       : { server: BUILT_IN_SERVER_IDS.llm, model: providers.llm.localModel };
   return {
     llm,
+    // Deep thought starts out on Thinking's model, so nothing changes until it is pointed elsewhere.
+    deep: { ...llm },
     stt:
       providers.stt.provider === 'openai'
         ? { server: openai, model: providers.stt.openaiModel }
@@ -481,13 +497,15 @@ export function resolveModelRouting(
     };
     const usable =
       saved && (fits(saved.server) || (USES_THAT_CAN_BE_OFF.includes(use) && saved.server === ''));
-    // Idle thoughts, Room layout and Animation clips follow Thinking (server, model and, where the use
-    // has them, backups) until they are pointed somewhere else.
-    const base = usable
-      ? saved
-      : (use === 'idle' || use === 'scenelayout' || use === 'clips') && routes.llm
+    // Deep thought and Room layout and Animation clips follow Thinking, and Idle thoughts follows Deep
+    // thought (server, model and, where the use has them, backups) until they are pointed somewhere else.
+    const follows =
+      use === 'deep' || use === 'scenelayout' || use === 'clips'
         ? routes.llm
-        : defaults[use];
+        : use === 'idle'
+          ? routes.deep
+          : undefined;
+    const base = usable ? saved : (follows ?? defaults[use]);
     const primary = base.server;
     const seen = new Set([primary]);
     const backups = USES_WITH_BACKUPS.includes(use)
@@ -562,6 +580,25 @@ export function routeTargetsWithOverride(
     { server: override.server, model: override.model },
     ...targets.filter(({ server }) => !skip.has(server.id)),
   ];
+}
+
+/**
+ * `routing` with the built-in Deep thought server (the controller's deep-llm backend) at its lease's
+ * address. Without a lease (no controller, the backend missing, still loading) every use whose first
+ * server it is, Deep thought and whatever follows it, runs on Conversation's route instead: that
+ * server isn't running, and the controller status line says why.
+ */
+export function resolveDeepServer(routing: ModelRouting, leaseUrl: string | null): ModelRouting {
+  const id = BUILT_IN_SERVER_IDS.deepLlm;
+  const servers = routing.servers.map((server) =>
+    server.id === id && leaseUrl ? { ...server, url: leaseUrl } : server,
+  );
+  if (leaseUrl) return { servers, routes: routing.routes };
+  const routes = { ...routing.routes };
+  for (const use of USE_IDS) {
+    if (use !== 'llm' && routes[use].server === id) routes[use] = routing.routes.llm;
+  }
+  return { servers, routes };
 }
 
 /** Keep only well-formed saved servers and routes. */

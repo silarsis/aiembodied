@@ -151,8 +151,10 @@ export function describeLocalServices(
     posecheck: ['local-vision'],
     // Animation clips follow Thinking too, but only as Moving's fallback, so they don't start anything.
     clips: ['openai'],
-    // Idle thoughts follow Thinking until routed elsewhere; with the OpenAI Realtime engine they do not
-    // keep this PC's model running by themselves.
+    // Deep thought follows Conversation, and Idle thoughts follow Deep thought, until routed elsewhere; with
+    // the OpenAI Realtime engine they do not keep this PC's model running by themselves.
+    // local-deep-llm is never started here: the model controller runs it (docs/features/models-and-servers.md).
+    deep: pipeline ? [llmLocal ? 'local-llm' : 'openai'] : [],
     idle: pipeline ? [llmLocal ? 'local-llm' : 'openai'] : [],
     // Quick decisions run on Laya (services/laya) unless pointed elsewhere or turned off.
     decide: ['local-laya'],
@@ -165,8 +167,10 @@ export function describeLocalServices(
         ...(Array.isArray(route.backups) ? route.backups.map((backup) => backup?.server) : []),
       ];
     }
-    // Idle thoughts follow a saved Thinking route too.
-    return use === 'idle' && pipeline && routes.llm ? serversFor('llm') : defaults[use];
+    // Deep thought follows a saved Conversation route, and Idle thoughts a saved Deep thought one.
+    if (pipeline && use === 'deep' && routes.llm) return serversFor('llm');
+    if (pipeline && use === 'idle' && (routes.deep || routes.llm)) return serversFor('deep');
+    return defaults[use];
   };
   const usedBy = (id, uses) => uses.some((use) => serversFor(use).includes(id));
   const voiceUses = pipeline ? ['llm', 'stt', 'tts'] : [];
@@ -240,6 +244,7 @@ export function describeLocalServices(
         'posegen',
         'posecheck',
         'clips',
+        'deep',
         'idle',
       ]),
       url: llmUrl,

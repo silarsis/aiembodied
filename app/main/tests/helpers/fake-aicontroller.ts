@@ -17,6 +17,7 @@ export interface FakeLease {
 export const FAKE_BACKEND_URLS: Record<string, string> = {
   'echo-llm': 'http://127.0.0.1:41234/v1',
   'coder-llm': 'http://127.0.0.1:41236/v1',
+  'deep-llm': 'http://127.0.0.1:41238/v1',
   vision: 'http://127.0.0.1:41237/v1',
   motion: 'http://127.0.0.1:48190',
   comfyui: 'http://127.0.0.1:48188',

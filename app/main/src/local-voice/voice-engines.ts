@@ -6,6 +6,7 @@ import {
   BUILT_IN_SERVER_IDS,
   OPENAI_TTS_VOICES,
   parseSpeakingModel,
+  resolveDeepServer,
   routeTargets,
   routeTargetsWithOverride,
   type ModelRouting,
@@ -39,6 +40,8 @@ export interface ChatClient {
 
 export interface VoiceEngines {
   llm: ChatClient;
+  /** Deep thought: the avatar's own thinking, never a conversation turn. */
+  deep: ChatClient;
   speech: SpeechServiceClient;
   stt: SpeechToTextEngine;
   tts: TextToSpeechEngine;
@@ -54,6 +57,56 @@ export const DEFAULT_OPENAI_MODELS = {
   tts: 'gpt-realtime-2.1-mini',
 };
 
+/** The chat client for a use's servers (Conversation or Deep thought), failing over from one to the next. */
+function buildChatClient(
+  routing: ModelRouting,
+  use: 'llm' | 'deep',
+  keyFor: ServerKeyLookup,
+  override: RouteOverride | null | undefined,
+  { fetchFn, logger }: { fetchFn?: typeof fetch; logger?: Logger },
+): ChatClient {
+  const chats = routeTargetsWithOverride(routing, use, override).map(
+    ({ server, model }) =>
+      new LocalLlmClient({
+        baseUrl: server.url,
+        model: model || (server.type === 'openai' ? DEFAULT_OPENAI_MODELS.llm : 'default'),
+        apiKey: keyFor(server.id),
+        flavor: server.type === 'openai' ? 'openai' : 'llama-server',
+        fetchFn,
+      }),
+  );
+  return chats.length > 1 ? new FailoverChatClient(chats, logger) : (chats[0] ?? missingChat());
+}
+
+/**
+ * The chat client for the avatar's own thinking: agent-time thinks, reading and research, never a
+ * conversation turn. `deepUrl` is the deep-llm lease's address; without one, Deep thought pointed at
+ * the built-in deep server runs on the Conversation model (`llmOverride`, as buildVoiceEngines gets
+ * it) and says so in the log.
+ */
+function buildDeepChat(
+  routing: ModelRouting,
+  keyFor: ServerKeyLookup,
+  options: {
+    fetchFn?: typeof fetch;
+    logger?: Logger;
+    deepUrl: string | null;
+    llmOverride?: RouteOverride | null;
+  },
+): ChatClient {
+  const { fetchFn, logger } = options;
+  const unleased = routing.routes.deep.server === BUILT_IN_SERVER_IDS.deepLlm && !options.deepUrl;
+  if (unleased)
+    logger?.warn('Deep thought has no deep-llm lease; it runs on the Conversation model.');
+  return buildChatClient(
+    resolveDeepServer(routing, options.deepUrl),
+    'deep',
+    keyFor,
+    unleased ? options.llmOverride : undefined,
+    { fetchFn, logger },
+  );
+}
+
 export function buildVoiceEngines(
   routing: ModelRouting,
   keyFor: ServerKeyLookup,
@@ -63,6 +116,8 @@ export function buildVoiceEngines(
     logger?: Logger;
     /** Thinking tries this server first for now (the coder model while a coding task has Echo's model stopped). */
     llmOverride?: RouteOverride | null;
+    /** The deep-llm lease's address (see buildDeepChat). */
+    deepUrl?: string | null;
   } = {},
 ): VoiceEngines {
   const { fetchFn, logger } = options;
@@ -75,17 +130,6 @@ export function buildVoiceEngines(
     }
     return client;
   };
-
-  const chats = routeTargetsWithOverride(routing, 'llm', options.llmOverride).map(
-    ({ server, model }) =>
-      new LocalLlmClient({
-        baseUrl: server.url,
-        model: model || (server.type === 'openai' ? DEFAULT_OPENAI_MODELS.llm : 'default'),
-        apiKey: keyFor(server.id),
-        flavor: server.type === 'openai' ? 'openai' : 'llama-server',
-        fetchFn,
-      }),
-  );
 
   const stts = routeTargets(routing, 'stt').map(({ server, model }): SpeechToTextEngine =>
     server.type === 'speech'
@@ -121,7 +165,13 @@ export function buildVoiceEngines(
     : new SpeechServiceClient({ baseUrl: 'http://127.0.0.1:8192', fetchFn });
 
   return {
-    llm: chats.length > 1 ? new FailoverChatClient(chats, logger) : (chats[0] ?? missingChat()),
+    llm: buildChatClient(routing, 'llm', keyFor, options.llmOverride, { fetchFn, logger }),
+    deep: buildDeepChat(routing, keyFor, {
+      fetchFn,
+      logger,
+      deepUrl: options.deepUrl ?? null,
+      llmOverride: options.llmOverride,
+    }),
     speech,
     stt: stts.length > 1 ? new FailoverStt(stts, logger) : (stts[0] ?? missingStt()),
     tts: ttses.length > 1 ? new FailoverTts(ttses, logger) : (ttses[0] ?? missingTts()),

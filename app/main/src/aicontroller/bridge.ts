@@ -8,6 +8,14 @@
  * coder evicts Echo's model), the next turn leases again. A coding task leases coder-llm in place
  * of echo-llm (see coding/model-swap.ts).
  *
+ * Deep thought (the `deep` use) runs on a second llama-server, backend deep-llm (:1238), when it is
+ * pointed at the built-in Deep thought model server. The backend's `class: batch` in the controller's
+ * config makes it the first to be evicted, so Echo's conversation model keeps the memory. It is leased
+ * like echo-llm (the model picked for Deep thought, leased again when it changes) and given back with
+ * Echo's lease whenever a coding task or a ComfyUI or vision job needs the GPU. A controller without
+ * a deep-llm backend, or a lease that can't be had, is shown in the status line and Deep thought
+ * runs on the Conversation model meanwhile.
+ *
  * Motion is leased the same way while the app runs and motion is enabled. ComfyUI and the vision
  * model are leased per use ({@link AicontrollerBridge.acquire}) and given back after a quiet spell
  * (60 s), so jobs that follow each other share a lease. A backend the controller doesn't have is
@@ -82,6 +90,7 @@ export function parseControllerMode(value: string | undefined): ControllerMode {
 export const DEFAULT_CONTROLLER_URL = 'http://127.0.0.1:8200';
 export const ECHO_BACKEND = 'echo-llm';
 export const CODER_BACKEND = 'coder-llm';
+const DEEP_BACKEND = 'deep-llm';
 export const MOTION_BACKEND = 'motion';
 export const COMFY_BACKEND = 'comfyui';
 export const VISION_BACKEND = 'vision';
@@ -108,7 +117,7 @@ export interface ControllerStatus {
   inUse: boolean;
   url: string;
   echo: EchoLeaseState;
-  /** Every backend the app leases (echo-llm or coder-llm, motion when enabled, comfyui and vision per use). */
+  /** Every backend the app leases (echo-llm or coder-llm, deep-llm when Deep thought uses it, motion when enabled, comfyui and vision per use). */
   leases: LeaseSummary[];
   /** One line for the status panel. */
   line: string;
@@ -246,6 +255,12 @@ export class AicontrollerBridge implements CoderLeases, SharedLeases {
   /** A coder lease is being asked for or held: Echo's lease must not be asked for meanwhile. */
   private coderBusy = false;
   private paused: string | null = null;
+  /** Deep thought runs on the built-in deep server: the model file name picked for it ('' for the controller's default), else null. */
+  private deepModel: string | null = null;
+  private deepLease: Lease | null = null;
+  private deepPending: Promise<void> | null = null;
+  private deepFailure: string | null = null;
+  private deepRetryAt = 0;
   private failure: string | null = null;
   /** The model picked for Echo, and its id in the controller's catalog (null: the controller's default). */
   private echoPick: EchoModelPick | null = null;
@@ -408,6 +423,7 @@ export class AicontrollerBridge implements CoderLeases, SharedLeases {
       void this.leaseMotion().catch((error) =>
         this.logger.warn('Could not lease motion yet.', { message: messageOf(error) }),
       );
+      void this.leaseDeep();
     }
   }
 
@@ -449,8 +465,149 @@ export class AicontrollerBridge implements CoderLeases, SharedLeases {
       if (lease && state.users === 0 && (lease.revoked || lease.lost))
         void this.releaseShared(state);
     }
+    this.checkDeep();
     this.retryEchoOwed();
     this.retryMotionOwed();
+  }
+
+  // Deep thought: the second llama-server, leased like Echo's.
+
+  /**
+   * Leases deep-llm with the model file Deep thought is set to when it runs on the built-in deep
+   * server, leases again when that model changes, and gives the lease back when it moves elsewhere.
+   */
+  followDeepRoute(routing: ModelRouting): void {
+    const target = routeTargets(routing, 'deep')[0];
+    const model = target?.server.id === BUILT_IN_SERVER_IDS.deepLlm ? (target.model ?? '') : null;
+    if (model === this.deepModel) return;
+    this.deepModel = model;
+    this.deepFailure = null;
+    void this.releaseDeep()
+      .then(() => this.leaseDeep())
+      .catch((error) =>
+        this.logger.warn('Could not change the deep-llm lease.', { message: messageOf(error) }),
+      );
+  }
+
+  /** The base URL of the deep-llm lease, or null without one: Deep thought then runs on the Conversation model. */
+  deepUrl(): string | null {
+    return this.deepLease?.url ?? null;
+  }
+
+  private deepBlocked(): boolean {
+    return !this.used || !this.want || this.coderBusy || this.echoYield.size > 0;
+  }
+
+  /** Asks again for a deep-llm lease that was lost, revoked or given back, at most every echoRetryMs. */
+  private checkDeep(): void {
+    const lease = this.deepLease;
+    if (lease && (lease.revoked || lease.lost)) {
+      this.deepLease = null;
+      this.deepFailure = `the controller took the lease back (${lease.data.error || lease.revoked?.message || 'the lease ended'})`;
+      this.logger.warn(`Deep thought paused: ${this.deepFailure}.`);
+      void Promise.resolve(this.onChange?.()).catch(() => undefined);
+    }
+    if (this.deepModel === null || this.deepLease || this.deepPending || this.deepBlocked()) return;
+    if (this.deepMissing() || Date.now() < this.deepRetryAt) return;
+    void this.leaseDeep();
+  }
+
+  /** True when the controller's backend list lacks deep-llm. */
+  private deepMissing(): boolean {
+    return this.unknownBackends.has(DEEP_BACKEND) || this.backendIds?.has(DEEP_BACKEND) === false;
+  }
+
+  private async leaseDeep(): Promise<void> {
+    if (this.deepModel === null || this.deepLease || this.deepBlocked()) return;
+    if (this.deepMissing()) {
+      this.noteDeepMissing();
+      return;
+    }
+    this.deepRetryAt = Date.now() + this.echoRetryMs;
+    this.deepPending ??= this.acquireDeep(this.deepModel).finally(() => {
+      this.deepPending = null;
+    });
+    return this.deepPending;
+  }
+
+  private noteDeepMissing(): void {
+    this.deepFailure = 'deep-llm not on the controller';
+    if (this.unknownBackends.has(DEEP_BACKEND)) return;
+    this.unknownBackends.add(DEEP_BACKEND);
+    this.logger.warn(
+      'The model controller has no deep-llm backend; Deep thought runs on the Conversation model.',
+      { url: this.url },
+    );
+  }
+
+  private async acquireDeep(name: string): Promise<void> {
+    try {
+      const model = name ? await this.deepCatalogId(name) : null;
+      const lease = await this.controller.lease(DEEP_BACKEND, {
+        waitS: this.leaseWaitS,
+        signal: this.abort.signal,
+        ...(model ? { model } : {}),
+      });
+      if (this.deepModel !== name || this.deepBlocked()) {
+        await lease.release(); // the pick changed, the app went to sleep or the GPU was needed while it loaded
+        return;
+      }
+      this.deepLease = lease;
+      this.deepFailure = null;
+      this.logger.info('Leased deep-llm.', {
+        lease: lease.id,
+        url: lease.url,
+        model: name || undefined,
+      });
+      await this.onChange?.();
+    } catch (error) {
+      if (this.abort.signal.aborted) return;
+      if (isNotFound(error)) {
+        this.noteDeepMissing();
+        return;
+      }
+      const message = messageOf(error);
+      if (message !== this.deepFailure)
+        this.logger.warn('Could not lease deep-llm; Deep thought runs on the Conversation model.', {
+          message,
+        });
+      this.deepFailure = message;
+    }
+  }
+
+  /** The catalog id of a model file the controller has (by id, alias or file name). Throws ControllerModelMissing. */
+  private async deepCatalogId(name: string): Promise<string> {
+    const wanted = name.toLowerCase();
+    const hit = (await this.controller.models({ kind: 'llm', scope: 'local' })).find(
+      (entry) =>
+        typeof entry.id === 'string' &&
+        [entry.id, entry.alias, entry.file_name].some(
+          (value) => typeof value === 'string' && value.toLowerCase() === wanted,
+        ),
+    );
+    if (!hit || typeof hit.id !== 'string') throw new ControllerModelMissing(name);
+    return hit.id;
+  }
+
+  /** The LLM files the controller can load on this PC, for the Deep thought model list. Empty when the controller isn't in use. */
+  async deepModelChoices(): Promise<string[]> {
+    await this.starting;
+    if (!this.used) return [];
+    const models = await this.controller.models({ kind: 'llm', scope: 'local' });
+    return models.flatMap((entry) =>
+      typeof entry.file_name === 'string' && entry.file_name ? [entry.file_name] : [],
+    );
+  }
+
+  private async releaseDeep(): Promise<void> {
+    const lease = this.deepLease;
+    this.deepLease = null;
+    // A lease still loading gives itself back: whatever called this changed what Deep thought may hold.
+    await this.deepPending;
+    if (!lease) return;
+    await lease.release();
+    this.logger.info('Released deep-llm.');
+    await this.onChange?.();
   }
 
   /** After a wake the controller may still say it is going to sleep: keep asking for motion until it comes back. */
@@ -657,6 +814,7 @@ export class AicontrollerBridge implements CoderLeases, SharedLeases {
   async leaseCoder(): Promise<{ url: string | null }> {
     this.coderBusy = true;
     try {
+      await this.releaseDeep();
       await this.releaseEcho();
       await this.echoPending?.catch(() => undefined);
       await this.releaseEcho(); // a lease that was loading when we asked
@@ -941,6 +1099,7 @@ export class AicontrollerBridge implements CoderLeases, SharedLeases {
     // Echo had (or was getting) a lease and not a revoke's pause: it is owed back once nothing else holds the GPU.
     if (this.used && this.want && (this.echoLease || this.echoPending || !this.paused))
       this.echoOwed = true;
+    await this.releaseDeep();
     await this.releaseEcho();
     await this.echoPending?.catch(() => undefined);
     await this.releaseEcho();
@@ -1037,6 +1196,7 @@ export class AicontrollerBridge implements CoderLeases, SharedLeases {
     // makes the client give it back. One that arrives after this point is released on arrival.
     this.abort.abort();
     await this.releaseCoder().catch(() => undefined);
+    await this.releaseDeep().catch(() => undefined);
     await this.releaseMotion().catch(() => undefined);
     for (const state of this.shared.values())
       await this.releaseShared(state).catch(() => undefined);
@@ -1065,6 +1225,7 @@ export class AicontrollerBridge implements CoderLeases, SharedLeases {
           message: messageOf(error),
         });
       });
+      void this.leaseDeep();
     }
   }
 
@@ -1085,6 +1246,17 @@ export class AicontrollerBridge implements CoderLeases, SharedLeases {
     else if (!this.want || this.echoYield.size > 0)
       out.push({ backend: ECHO_BACKEND, state: 'idle' });
     else out.push({ backend: ECHO_BACKEND, state: 'leasing' });
+    if (this.deepModel !== null && !this.deepMissing())
+      out.push({
+        backend: DEEP_BACKEND,
+        state: this.deepLease
+          ? 'leased'
+          : this.deepFailure
+            ? 'paused'
+            : this.want && !this.deepBlocked()
+              ? 'leasing'
+              : 'idle',
+      });
     if (this.motionWanted) {
       if (this.unknownBackends.has(MOTION_BACKEND))
         out.push({ backend: MOTION_BACKEND, state: 'own' });
@@ -1144,6 +1316,14 @@ export class AicontrollerBridge implements CoderLeases, SharedLeases {
           ? `Echo’s model is unloaded while ${this.yieldNames()} uses the GPU.`
           : 'Leasing echo-llm (the model may be loading).',
       );
+    }
+    if (this.deepModel !== null && !this.deepLease) {
+      const why = this.deepMissing()
+        ? 'deep-llm not on the controller'
+        : this.deepFailure
+          ? `deep-llm lease failed: ${this.deepFailure}`
+          : 'deep-llm is loading or waiting for the GPU';
+      notes.push(`${why}; Deep thought runs on the Conversation model meanwhile.`);
     }
     if (this.motionPaused) notes.push(`${this.motionPaused}.`);
     else if (

@@ -190,12 +190,12 @@ describe('createIntentRouter', () => {
   const answer = '{"addressed": "sage", "wants": "answer", "other": "none"}';
   const signal = () => new AbortController().signal;
 
-  it('makes one request on the idle route with the schema, temperature 0, 60 tokens and thinking off', async () => {
+  it('makes one request on the conversation route with the schema, temperature 0, 60 tokens and thinking off', async () => {
     const fetchFn = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
       sse(answer),
     ) as unknown as typeof fetch;
     const route = createIntentRouter({
-      routing: () => routing({ routes: { idle: { server: 'gpu', model: 'tiny' } } }),
+      routing: () => routing({ routes: { llm: { server: 'gpu', model: 'tiny' } } }),
       keyFor: () => 'k',
       nameOf: (id) => NAMES[id] ?? id,
       fetchFn,
@@ -234,7 +234,7 @@ describe('createIntentRouter', () => {
       return formats.length < 3 ? new Response('bad format', { status: 400 }) : sse(answer);
     }) as unknown as typeof fetch;
     const route = createIntentRouter({
-      routing: () => routing({ routes: { idle: { server: 'gpu' } } }),
+      routing: () => routing({ routes: { llm: { server: 'gpu' } } }),
       keyFor: () => undefined,
       nameOf: (id) => id,
       fetchFn,
@@ -252,7 +252,7 @@ describe('createIntentRouter', () => {
       async () => new Response('down', { status: 500 }),
     ) as unknown as typeof fetch;
     const route = createIntentRouter({
-      routing: () => routing({ routes: { idle: { server: 'gpu' } } }),
+      routing: () => routing({ routes: { llm: { server: 'gpu' } } }),
       keyFor: () => undefined,
       nameOf: (id) => id,
       fetchFn,
@@ -268,7 +268,7 @@ describe('createIntentRouter', () => {
     ]) {
       const fetchFn = vi.fn(async () => sse(text)) as unknown as typeof fetch;
       const route = createIntentRouter({
-        routing: () => routing({ routes: { idle: { server: 'gpu' } } }),
+        routing: () => routing({ routes: { llm: { server: 'gpu' } } }),
         keyFor: () => undefined,
         nameOf: (id) => id,
         fetchFn,
@@ -289,7 +289,7 @@ describe('createIntentRouter', () => {
       return sse(answer);
     }) as unknown as typeof fetch;
     const route = createIntentRouter({
-      routing: () => routing({ routes: { idle: { server: 'gpu' } } }),
+      routing: () => routing({ routes: { llm: { server: 'gpu' } } }),
       keyFor: () => undefined,
       nameOf: (id) => NAMES[id] ?? id,
       fetchFn,

@@ -93,7 +93,8 @@ function setup(
       resolveServerId: () => 'srv-1',
     },
     tools: { list: () => tools, execute: executorFor(tools) },
-    voiceFor: (avatarId) => ({ chat: () => chatFor(avatarId), recentLines: () => [] }),
+    deepChat: () => chatFor('deep'),
+    voiceFor: () => ({ recentLines: () => [] }),
     persona: (id) => `${id} persona`,
     habits: () => '',
     avatarName: (id) => id.toUpperCase(),
@@ -165,21 +166,24 @@ describe('PursuitManager', () => {
     );
   });
 
-  it("uses the avatar's own model, its persona, and only the station tools without approvals", async () => {
-    const { manager, chatFor } = setup();
-    manager.start('sage', 'station-1');
-    await idle(manager);
-    const chat = chatFor('sage');
-    expect(JSON.stringify(chat.seen[0].messages[0])).toContain('sage persona');
-    const toolNames = chat.seen.flatMap((c) => c.tools.map((t) => t.function.name));
-    expect(new Set(toolNames)).toEqual(new Set(['search', 'fetch']));
-  });
+  it(
+    "reads on the Deep thought model with the avatar's" +
+      ' persona, its persona, and only the station tools without approvals',
+    async () => {
+      const { manager, chatFor } = setup();
+      manager.start('sage', 'station-1');
+      await idle(manager);
+      const chat = chatFor('deep');
+      expect(JSON.stringify(chat.seen[0].messages[0])).toContain('sage persona');
+      const toolNames = chat.seen.flatMap((c) => c.tools.map((t) => t.function.name));
+      expect(new Set(toolNames)).toEqual(new Set(['search', 'fetch']));
+    },
+  );
 
   it('allows one session per avatar, and refuses what cannot run', () => {
     const { manager } = setup({
       known: {
-        voiceFor: (id) =>
-          id === 'mute' ? null : { chat: () => new FakeChat(reader), recentLines: () => [] },
+        voiceFor: (id) => (id === 'mute' ? null : { recentLines: () => [] }),
       },
     });
     expect(manager.start('sage', 'station-1')).toEqual({ ok: true });
@@ -235,7 +239,7 @@ describe('PursuitManager', () => {
 
   it('ends at once when Kevin starts talking, aborting the model call and saving what it had', async () => {
     const { manager, notes, chatFor } = setup();
-    const chat = chatFor('sage');
+    const chat = chatFor('deep');
     // Hold the note call (call 6) until Kevin speaks.
     chat.holdOn.add(6);
     manager.start('sage', 'station-1');
@@ -263,20 +267,18 @@ describe('PursuitManager', () => {
     let most = 0;
     const respond = (call: SeenCall): Reply => reader(call);
     const { manager, chatFor } = setup({ respond });
-    for (const id of ['sage', 'echo']) {
-      const chat = chatFor(id);
-      const original = chat.streamChat.bind(chat);
-      chat.streamChat = async function* (...args) {
-        active += 1;
-        most = Math.max(most, active);
-        try {
-          yield* original(...args);
-          await new Promise((resolve) => setTimeout(resolve, 1));
-        } finally {
-          active -= 1;
-        }
-      };
-    }
+    const chat = chatFor('deep');
+    const original = chat.streamChat.bind(chat);
+    chat.streamChat = async function* (...args) {
+      active += 1;
+      most = Math.max(most, active);
+      try {
+        yield* original(...args);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      } finally {
+        active -= 1;
+      }
+    };
     manager.start('sage', 'station-1');
     manager.start('echo', 'station-1');
     await idle(manager);
@@ -285,7 +287,7 @@ describe('PursuitManager', () => {
 
   it('ends a session that takes too long', async () => {
     const { manager, chatFor, notes } = setup({ known: { sessionTimeoutMs: 20 } });
-    chatFor('sage').holdOn.add(0);
+    chatFor('deep').holdOn.add(0);
     manager.start('sage', 'station-1');
     await idle(manager);
     expect(notes.notes).toHaveLength(0);
@@ -293,7 +295,7 @@ describe('PursuitManager', () => {
 
   it('stopAll ends every session', async () => {
     const { manager, chatFor } = setup();
-    chatFor('sage').holdOn.add(0);
+    chatFor('deep').holdOn.add(0);
     manager.start('sage', 'station-1');
     await manager.stopAll();
     expect(manager.running()).toEqual([]);

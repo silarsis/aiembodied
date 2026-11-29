@@ -11,7 +11,8 @@ See also [Quick decisions](quick-decisions.md) for what the `decide` use is for 
 | Group | Job | Server kinds | Backups | Notes |
 |---|---|---|---|---|
 | Talking | Hearing (`stt`) | Speech service, transcription server, OpenAI | Yes | The speech service uses the recogniser it was started with. |
-| Talking | Thinking (`llm`) | Chat model server, OpenAI | Yes | No retry once a reply has started streaming, or after the user stops it. |
+| Talking | Conversation (`llm`, called Thinking before) | Chat model server, OpenAI | Yes | No retry once a reply has started streaming, or after the user stops it. |
+| Talking | Deep thought (`deep`) | Chat model server, OpenAI | Yes | Slow, careful thinking an avatar does on its own: agent-time `think` acts (life decisions, the morning plan, reflection, flows' think steps), reading pursuits and Idle thoughts (which follow it). Never a conversation turn. Starts out on the same server and model as Conversation, backups included, and follows it until you pick something else here, so nothing changes until you do. Pick this PC's **Deep thought model** server (`local-deep-llm`, :1238) to run a bigger model such as Inkling beside Conversation's (see below). |
 | Talking | Speaking (`tts`) | Speech service (Kokoro voices), OpenAI (Realtime voices, speaking style) | Yes | |
 | Talking | Moving (`motion`) | Motion service, OpenAI | No | OpenAI here means keyframe clips from the Animation clips job. `pnpm dev:run` starts this PC's motion service with the picked model (ardy or kimodo), and restarts one that answers but reports its model failed to load (`/health` status `error`). |
 | Talking | Web search (`search`) | SearXNG, Brave Search | Yes | "Off" removes the `web_search` tool. |
@@ -21,7 +22,7 @@ See also [Quick decisions](quick-decisions.md) for what the `decide` use is for 
 | Helpers | Make poses (`posegen`) | Chat model server, OpenAI | No | Not listed in the dialog: nothing in the app makes poses since the sidebar pose controls went. The route stays in the config. |
 | Helpers | Check poses (`posecheck`) | Chat model server, OpenAI | No | Needs a model that reads images. Not listed in the dialog, as for Make poses. Its default route is the same local vision model as Describe the avatar, started the same way. |
 | Helpers | Animation clips (`clips`) | Chat model server, OpenAI | No | Only Moving's fallback: animation requests use the motion service (ARDY) whenever it is ready. Starts out on the same server and model as Thinking and follows it until you pick something else here. |
-| Rooms | Idle thoughts (`idle`) | Chat model server, OpenAI | Yes | Picks what the avatar does next on its own in a 3D room (see [3D rooms](3d-rooms.md)). Starts out on the same server and model as Thinking, backups included, and follows Thinking until you pick something else here. A small, fast model is enough: it gets one short prompt, no history, memory or tools, and answers in under 80 tokens. A failure or a 15 s timeout falls back to a random pick, so a slow or missing model never freezes the avatar. |
+| Rooms | Idle thoughts (`idle`) | Chat model server, OpenAI | Yes | Picks what the avatar does next on its own in a 3D room (see [3D rooms](3d-rooms.md)). Starts out on the same server and model as Deep thought, backups included, and follows Deep thought until you pick something else here. A small, fast model is enough: it gets one short prompt, no history, memory or tools, and answers in under 80 tokens. A failure or a 15 s timeout falls back to a random pick, so a slow or missing model never freezes the avatar. |
 | Rooms | Room layout (`scenelayout`) | Chat model server, OpenAI | Yes | Writes the furniture list and layout when you describe a 3D room (see [3D rooms](3d-rooms.md)). Starts out on the same server and model as Thinking, backups included, and follows Thinking until you pick something else here. One request (temperature 0.4, about 2500 tokens) that asks for a JSON object; a bigger model gives better rooms. An unusable reply is retried once with the problem, then the build fails with a message. |
 
 The Conversation engine item (step by step or OpenAI Realtime, and the Realtime voice) sits at the top of the rail. The wake word stays under Devices & wake word.
@@ -31,6 +32,22 @@ The Conversation engine item (step by step or OpenAI Realtime, and the Realtime 
 Built in: Language model on this PC (`local-llm`), Speech service on this PC (`local-speech`), Motion service on this PC (`local-motion`), ComfyUI on this PC (`local-comfy`), SearXNG on this PC (`local-searxng`), Vision model on this PC (`local-vision`, http://127.0.0.1:1237/v1), OpenAI (`openai`), Brave Search (`brave`) and Civitai (`civitai`, only a key for model downloads). A built-in server's name and address can be changed; one pointed away from 127.0.0.1/localhost is no longer started by the app or `pnpm dev:run`.
 
 Setup → Servers → **Add a server** adds a machine of your own: a chat model server (any OpenAI-compatible `/v1`: llama-server, LM Studio, vLLM, Ollama), a transcription server, a speech service or motion service from this repo, ComfyUI, or SearXNG. **Test** (and **Refresh list** on the server or job page) reads the server's model list (`/v1/models`, ComfyUI's `/models/{folder}`, the speech service's `/health`) so the model fields can suggest names. Adding from a job's "Runs on" list picks the new server for that job. A job's Model list only shows what its picked server reports (image and 3D lists come from the step's first ComfyUI), with "Type a name…" for anything else. A chat or transcription address with no path gets /v1 added.
+
+## Conversation and Deep thought
+
+Two uses, so the two kinds of work can run on different models (and be switched around):
+
+- **Conversation (`llm`)** answers live: voice turns, the inbox decision step (6 s limit), announcements and reminders, Test Response, and the station lookup the conversation model calls for Kevin's question (`stations/station-lookup.ts` runs on the turn's own chat client). The saved id stays `llm`; only its label changed.
+- **Deep thought (`deep`)** is everything an avatar does on its own time and that nobody waits for: `think` acts (`agent-time/act-handler.ts`), reading pursuits (`pursuits/`) and Idle thoughts (`rooms/idle-thoughts.ts`). The chat client is `VoiceEngines.deep` (`local-voice/voice-engines.ts`), built beside Conversation's with the same request path (`chat_template_kwargs` per model, timeouts).
+- The quick decisions that fall back to a chat model (who a line is aimed at, which avatar replies, the inbox decision step) are time-sensitive, so they use Conversation's route, not Idle thoughts' (`idleClients({ use: 'llm' })`). Their old "Idle thoughts model" is now Conversation's.
+
+The agent LLM gate (`LlmGate`, one call at a time across pursuits and think acts) is per server (keyed by the chat client's base URL): background work on the Deep thought server never waits for another server, and when Deep thought and Conversation share a server, background work still runs one call at a time so a slot stays free for conversation.
+
+### The deep-llm backend (model controller only)
+
+The built-in **Deep thought model on this PC** server (`local-deep-llm`, `http://127.0.0.1:1238/v1`) is the model controller's `deep-llm` backend (a second llama-server, `--parallel 1`, `class: batch` so Echo's conversation model wins memory). With the controller in use and Deep thought on this server, the app leases `deep-llm` with the model file picked for Deep thought (the dropdown lists the controller's LLM files; the file name, id or alias is matched against its catalog), asks again when the pick changes, and gives the lease back, like Echo's, while a coding task or a ComfyUI or vision job needs the GPU. The app starts no llama-server for it: `scripts/local-services.mjs` and `local-llm.json` only manage Conversation's server, so Deep thought on `local-deep-llm` needs the controller.
+
+When there is no lease (no controller, no `deep-llm` backend in its config, the lease failed or is still loading), Deep thought runs on the Conversation model instead, with a log warning, and the controller status line says why (`deep-llm not on the controller; Deep thought runs on the Conversation model meanwhile.`). This is deliberate and visible, not silent.
 
 ## Thinking slots on this PC
 
@@ -112,6 +129,7 @@ The servers and routes are saved under `models` in the preferences file (`Stored
 - `app/main/src/rooms/room-layout-llm.ts`: the Room layout request (`generateRoomLayout`), failing over like Thinking.
 - `app/main/src/rooms/asset-library/generated-source.ts`: room objects made from the Concept image and 3D model jobs (picks each stage's server through `comfyui-pool.ts`).
 - `app/main/src/rooms/idle-thoughts.ts`: the Idle thoughts request (`pickIdleActions`, IPC `rooms:idle-pick`), failing over like Thinking.
+- `app/main/src/aicontroller/bridge.ts` (`followDeepRoute`, `deepUrl`) and `shared/config/model-routing.ts` (`resolveDeepServer`): the `deep-llm` lease and what runs without it.
 - `app/main/src/openai/chat-completions-responses.ts`: lets the helper jobs (written for OpenAI's Responses API) run on any chat server; `max_output_tokens` and `temperature` are passed on as `max_tokens` and `temperature`.
 - `app/main/src/local-vision/vision-model.ts` (download and `local-vision.json`) and `vision-server.ts` (on-demand start, idle stop): the vision model. IPC: `models:vision-status`, `models:vision-download`, `models:vision-cancel`. UI: `app/renderer/src/settings/vision-download.tsx`.
 - `app/main/src/avatar/generation/comfyui-pool.ts`: ComfyUI server choice per stage.

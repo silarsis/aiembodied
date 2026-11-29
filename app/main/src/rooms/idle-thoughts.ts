@@ -1,6 +1,6 @@
 /**
  * "Idle thoughts": one small chat completion that picks what the avatar does next on its own in a
- * room. It goes to the server the `idle` use of Models and servers names (Thinking's by default),
+ * room. It goes to the server the `idle` use of Models and servers names (Deep thought's by default),
  * with that use's backups, and gets no history, no memory and no tools. Any failure gives null and
  * the renderer picks at random instead, so the avatar never freezes.
  */
@@ -29,16 +29,25 @@ export interface IdleThoughtsOptions {
   clients?: ChatClient[];
 }
 
-/** The chat clients for the idle route, in failover order. */
+/**
+ * The chat clients for the idle route, in failover order. The quick decisions that fall back to a
+ * chat model (who a line is aimed at, which avatar replies, what to do with an event) are
+ * time-sensitive and ask for `use: 'llm'`: they never wait on Deep thought's slow model.
+ */
 export function idleClients(
-  { routing, keyFor, fetchFn }: Pick<IdleThoughtsOptions, 'routing' | 'keyFor' | 'fetchFn'>,
+  {
+    routing,
+    keyFor,
+    fetchFn,
+    use = 'idle',
+  }: Pick<IdleThoughtsOptions, 'routing' | 'keyFor' | 'fetchFn'> & { use?: 'idle' | 'llm' },
   tuning: {
     temperature?: number;
     maxTokens?: number;
     responseFormat?: Record<string, unknown>;
   } = {},
 ): ChatClient[] {
-  return routeTargets(routing, 'idle').map(
+  return routeTargets(routing, use).map(
     ({ server, model }): ChatClient =>
       new LocalLlmClient({
         baseUrl: server.url,

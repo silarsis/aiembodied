@@ -7,71 +7,86 @@ Comprehensive test suite for the MCP (Model Context Protocol) integration, cover
 ## Test Files
 
 ### 1. ToolRegistry Tests (`tool-registry.test.ts`)
+
 **15 tests** covering tool registration, execution, and OpenAI function definitions.
 
 #### register
+
 - ✅ Registers a tool successfully
 - ✅ Replaces existing tool with same id
 - ✅ Emits tools-changed event when tool is registered
 
 #### unregister
+
 - ✅ Removes a registered tool
 - ✅ Emits tools-changed event when tool is unregistered
 - ✅ Does nothing when unregistering non-existent tool
 
 #### execute
+
 - ✅ Executes a registered tool
 - ✅ Throws error when executing disabled tool
 - ✅ Throws error when executing non-existent tool
 - ✅ Returns error result when tool execution fails
 
 #### getOpenAIFunctionDefinitions
+
 - ✅ Converts tools to OpenAI function format
 - ✅ Excludes disabled tools from OpenAI definitions
 - ✅ Returns empty array when no tools registered
 
 #### list
+
 - ✅ Returns only enabled tools
 - ✅ Returns empty array when no tools registered
 
 ---
 
 ### 2. Encryption Tests (`mcp/encryption.test.ts`)
+
 **5 tests** covering token encryption/decryption using Electron's safeStorage API.
 
 #### encryptToken
+
 - ✅ Encrypts token when encryption is available
 - ✅ Throws error when encryption is not available
 
 #### decryptToken
+
 - ✅ Decrypts token when encryption is available
 - ✅ Throws error when encryption is not available
 
 #### round-trip encryption
+
 - ✅ Can encrypt and decrypt a token
 
 ---
 
 ### 3. SSE Client Tests (`mcp/sse-client.test.ts`)
+
 **20 tests** covering SSE MCP client functionality.
 
 #### connect
+
 - ✅ Connects successfully without auth
 - ✅ Connects with auth headers
 - ✅ Propagates connection errors
 
 #### disconnect
+
 - ✅ Disconnects successfully
 - ✅ Handles disconnect errors gracefully
 - ✅ Does nothing when not connected
 
 #### listTools
+
 - ✅ Lists tools successfully
 - ✅ Throws error when not connected
 - ✅ Wraps SDK errors
 - ✅ Handles malformed tool responses
 
 #### callTool
+
 - ✅ Calls tool successfully and returns text result
 - ✅ Returns null for empty content
 - ✅ Returns array for multiple content items
@@ -83,14 +98,17 @@ Comprehensive test suite for the MCP (Model Context Protocol) integration, cover
 - ✅ Wraps SDK errors
 
 #### onToolsChanged
+
 - ✅ Registers callback for tools changed events
 
 ---
 
 ### 4. IPC Handlers Tests (`mcp/ipc-handlers.test.ts`)
+
 **14 tests** covering Electron IPC handlers for MCP functionality.
 
 #### server management handlers
+
 - ✅ Registers mcp:list-servers handler
 - ✅ Registers mcp:add-server handler
 - ✅ Registers mcp:update-server handler
@@ -100,14 +118,17 @@ Comprehensive test suite for the MCP (Model Context Protocol) integration, cover
 - ✅ Registers mcp:test-connection handler
 
 #### tool management handlers
+
 - ✅ Registers mcp:list-tools handler
 - ✅ Registers mcp:update-tool-preferences handler
 - ✅ Registers mcp:execute-tool handler
 
 #### LLM integration handler
+
 - ✅ Registers mcp:get-tool-definitions handler
 
 #### event forwarding
+
 - ✅ Forwards server-status-changed events to all windows
 - ✅ Forwards tools-discovered events to all windows
 - ✅ Handles case when no windows are open
@@ -116,17 +137,18 @@ Comprehensive test suite for the MCP (Model Context Protocol) integration, cover
 
 ## Coverage by Component
 
-| Component | Test File | Tests | Status |
-|-----------|-----------|-------|--------|
-| ToolRegistry | `tool-registry.test.ts` | 15 | ✅ Complete |
-| Encryption | `mcp/encryption.test.ts` | 5 | ✅ Complete |
-| SSE Client | `mcp/sse-client.test.ts` | 20 | ✅ Complete |
-| IPC Handlers | `mcp/ipc-handlers.test.ts` | 14 | ✅ Complete |
-| **MCP Manager** | `mcp/mcp-manager.test.ts` | **0** | ⚠️ **Needs Database Setup** |
+| Component       | Test File                  | Tests | Status                      |
+| --------------- | -------------------------- | ----- | --------------------------- |
+| ToolRegistry    | `tool-registry.test.ts`    | 15    | ✅ Complete                 |
+| Encryption      | `mcp/encryption.test.ts`   | 5     | ✅ Complete                 |
+| SSE Client      | `mcp/sse-client.test.ts`   | 20    | ✅ Complete                 |
+| IPC Handlers    | `mcp/ipc-handlers.test.ts` | 14    | ✅ Complete                 |
+| **MCP Manager** | `mcp/mcp-manager.test.ts`  | **0** | ⚠️ **Needs Database Setup** |
 
 ## Not Yet Covered
 
 ### MCPManager (`mcp-manager.test.ts`)
+
 The MCPManager tests have been written but require database setup before they can run successfully. The test file includes comprehensive coverage for:
 
 - Server CRUD operations (add, update, delete, list)
@@ -140,6 +162,7 @@ The MCPManager tests have been written but require database setup before they ca
 **Status**: Tests written, pending better-sqlite3 native module rebuild.
 
 ### Stdio Client (`stdio-client.ts`)
+
 The stdio MCP client is currently a stub implementation (Phase 2). Tests will be added when implementation is complete.
 
 ## Running Tests
@@ -170,11 +193,13 @@ pnpm test:coverage
 ## Key Testing Patterns
 
 ### Mocking
+
 - Electron APIs (ipcMain, BrowserWindow, safeStorage)
 - MCP SDK Client and Transports
 - Database operations (better-sqlite3)
 
 ### Test Coverage Areas
+
 1. **Happy Path**: Normal operation scenarios
 2. **Error Handling**: Network errors, invalid inputs, disconnections
 3. **Edge Cases**: Empty responses, malformed data, non-existent resources
