@@ -146,21 +146,23 @@ def run(
     timeout: float,
     out: TextIO | None = None,
 ) -> int:
-    out = out or sys.stdout
+    stream: TextIO = sys.stdout if out is None else out
     try:
         ids = post_events(url, [build_event(text, place=place, producer=producer)])
     except urllib.error.HTTPError as error:
-        print(f"The switchboard refused it: HTTP {error.code} {error.read().decode(errors='replace')[:300]}", file=out)
+        print(
+            f"The switchboard refused it: HTTP {error.code} {error.read().decode(errors='replace')[:300]}", file=stream
+        )
         return EXIT_ERROR
     except OSError as error:
-        print(f"Could not reach the switchboard at {url}: {error}", file=out)
+        print(f"Could not reach the switchboard at {url}: {error}", file=stream)
         return EXIT_ERROR
     posted_id = ids[0]
-    print(f"Said {posted_id} to scene:{place}.", file=out)
+    print(f"Said {posted_id} to scene:{place}.", file=stream)
     if not wait:
         return EXIT_OK
     try:
-        return wait_for_replies(url, posted_id, text, timeout, out)
+        return wait_for_replies(url, posted_id, text, timeout, stream)
     except OSError as error:
-        print(f"Lost the switchboard at {url}: {error}", file=out)
+        print(f"Lost the switchboard at {url}: {error}", file=stream)
         return EXIT_ERROR
