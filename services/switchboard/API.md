@@ -26,7 +26,9 @@ JSON over HTTP and WebSocket on `127.0.0.1:8196`. Errors are `{"detail": "..."}`
 - `id` (ULID, 26 characters) and `at` are optional on publish; the server assigns them. Times are stored as UTC with
   milliseconds and `Z`. Publishing an `id` that is already journaled changes nothing and returns the same id, so a
   client can safely retry a batch.
-- `type` is dotted lower-case (`avatar.utterance`, `tool.result`, `task.status`, `approval.requested`).
+- `type` is dotted lower-case (`avatar.utterance`, `tool.result`, `task.status`, `approval.requested`). `person.say`
+  (producer `person:<id>`, `to: ["scene:<place id>"]`, payload `{"text": "..."}`) asks the app to treat the text as a
+  line Kevin typed; `python -m switchboard say` publishes it.
 - `producer.kind`: `avatar, person, tool, service, sensor, device, remote`.
 - `to` holds addresses `<kind>:<id>`; kinds are the producer kinds plus `scene` and `cap`. Empty means observers only.
 - `audience`: `private, household` (default), `shareable`. `priority`: `low, normal` (default), `high, urgent`.

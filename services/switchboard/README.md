@@ -28,12 +28,29 @@ Watch what is going on:
 ```powershell
 python -m switchboard tail                          # live, every event
 python -m switchboard send "The washing is done" --source "my test" --urgent   # tell Echo something
+python -m switchboard say "Sage, what do you think?" --wait   # say a line as if Kevin typed it, print the replies
 python -m switchboard tail --type "task.*" --txn task:20261108-1a2b
 python -m switchboard tail --since 01JC... --url ws://127.0.0.1:8196
 ```
 
 One line per event: `HH:MM:SS.mmm type producer -> to [txn state] payload` (time in UTC). `tail` uses the
 `websockets` package; if it is missing it polls `GET /v1/events` every second.
+
+## Saying a line to the avatars
+
+`person.say` is a line for the app to treat as if Kevin typed it in the prompt (floor routing, transcript and speech
+all run as usual). The producer is `person:<id>` (`person:cli` by default), `to` is `["scene:<place id>"]` (`scene:home`
+for bija's own window) and the payload is `{"text": "..."}`. The app ignores it if the text is empty and does not hand it
+to satellite rooms.
+
+```powershell
+python -m switchboard say "Sage, what do you think?" [--place home] [--from person:cli] [--wait] [--timeout 120]
+```
+
+With `--wait` it prints each reply as `<avatar>: <text>`. The app journals the line as `speech.heard` in a
+`turn:<requestId>` txn, one per avatar that answers, and each reply is an `avatar.utterance` in its txn, so the command
+follows every such txn until all are closed and 3 s have passed quietly. Exit codes: 0 sent (or replied, with `--wait`),
+1 could not reach the switchboard, 2 the app never heard the line (window closed or not connected), 3 heard but no reply.
 
 ## Settings (environment variables, all optional)
 

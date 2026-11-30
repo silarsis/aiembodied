@@ -21,6 +21,7 @@ This directory contains design documents for potential future features of the Em
 | 03 | [Scheduled Actions](./03-scheduled-actions.md) | Medium | Draft | Reminders, routines, and time-based triggers |
 | 04 | [Activity, diagnostics and live observation](./04-activity-diagnostics.md) | High | In Progress | One store and screen for activities, traces and logs across the app and services, with a read-only agent tap |
 | — | [Diagnostics for agents](./diagnostics-for-agents.md) | High | Shipped | How an agent reads the central logs: tap, token, MCP adapter, queries, raw files |
+| — | [Talking to the avatars as an agent](./talking-to-avatars-for-agents.md) | High | Shipped | How an agent says a line to the avatars as if Kevin typed it, and reads the replies |
 | — | [Quick decisions](./quick-decisions.md) | High | Shipped | Fast typed judgements from a small local model (Laya): routing, triage, gating |
 | — | [Models and servers](./models-and-servers.md) | High | Shipped | One pop-up for every model job: server, model, backups and keys |
 | — | [Stations](./stations.md) | Medium | In Progress | Tools that live at an object in a 3D room; the avatar walks there while the tool runs |
