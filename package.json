@@ -28,7 +28,7 @@
     "size-ratchet": "node scripts/file-size-ratchet.mjs"
   },
   "dependencies": {
-    "@pixiv/three-vrm": "^3.5.5",
+    "@pixiv/three-vrm": "^3.6.0",
     "@pixiv/three-vrm-animation": "^3.5.5",
     "three": "^0.187.0",
     "three-stdlib": "^2.36.1"
