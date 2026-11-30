@@ -37,7 +37,8 @@ if ($Runtime -eq 'auto') {
 
 # One -v argument per place. A writable folder is made when it is missing; a read-only one
 # (the repository, say) must exist, because making it would hide a wrong path.
-$places = @(Get-Content -Raw -Path $PlacesFile | ConvertFrom-Json)
+# Windows PowerShell 5.1 hands a parsed JSON array down the pipe as one item; Write-Output unrolls it.
+$places = @((Get-Content -Raw -Path $PlacesFile | ConvertFrom-Json) | Write-Output)
 $volumes = @()
 foreach ($place in $places) {
   if ($place.name -notmatch '^[a-z0-9-]+$') { throw "Place name '$($place.name)' may only have lowercase letters, digits and hyphens." }

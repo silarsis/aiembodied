@@ -37,13 +37,13 @@ voice model ─ terminal tool ─► TerminalService ─► Mirage daemon (wslc 
 
 ## What an avatar sees
 
-| Place | Where | Access |
-| --- | --- | --- |
-| `home-echo` | `/home/echo` | read and write; the session starts here |
-| `shared` | `/shared` | read and write; every character can write it |
-| `repo-docs` | `/repo/docs` | read-only |
-| `repo-main-src` | `/repo/app-main-src` | read-only |
-| (scratch) | `/scratch` | in memory, lost on a restart |
+| Place           | Where                | Access                                       |
+| --------------- | -------------------- | -------------------------------------------- |
+| `home-echo`     | `/home/echo`         | read and write; the session starts here      |
+| `shared`        | `/shared`            | read and write; every character can write it |
+| `repo-docs`     | `/repo/docs`         | read-only                                    |
+| `repo-main-src` | `/repo/app-main-src` | read-only                                    |
+| (scratch)       | `/scratch`           | in memory, lost on a restart                 |
 
 Each character has a profile `avatar-<id>`: its start folder is the first writable place named `home-*` it has (else
 `/scratch`), places it does not have are hidden, `MIRAGE_*` variables read as unset and at most 8 processes run. The
@@ -89,24 +89,24 @@ has the whole story ([diagnostics-for-agents.md](diagnostics-for-agents.md)):
   `outcome`). **What the command printed is under `output`** (the first 2000 characters), which is content: it is
   stored only while content capture is on in the Recording panel.
 
-| Message | Level | Meaning |
-| --- | --- | --- |
-| `Terminal: start requested` | info | A start began (`url`, `platform`, `places`). |
-| `Terminal: container reused` | info | A daemon with the same places was already running. |
-| `Terminal: launching the container` | info | `start.ps1` was started; `reason` is `not running` or `places changed`, with its `script`, `logFile` and `errorLogFile`. |
-| `Terminal: daemon answered` | info | The daemon came up; `waitedMs` is how long it took. |
-| `Terminal: workspace ready` | info | The workspace exists; `replaced` (an old one was deleted first) and `started` (a stopped one was started). |
-| `Terminal: ready` | info | Start finished (`places`, `durationMs`). |
-| `Terminal: could not start` | error | Start failed: `message`, and `status` and `code` when Mirage answered with an error. The tool says the terminal is not available. |
-| `Terminal: restarting after the daemon stopped answering` | warn | A call found the daemon gone (or an earlier start had failed); `cause` says why. |
-| `Terminal: command ran` | info | Mirage ran the line. `outcome: ran`. |
-| `Terminal: command returned an error` | warn | Mirage ran it and reported an error (`outcome: error`). |
-| `Terminal: command held for approval` | info | Mirage held a delete or push (`outcome: ask`, with `askId` and `reason`); a card is waiting. |
-| `Terminal: command failed` | warn | The call threw (`outcome: failed`, `message`, and `status`/`code` from Mirage). |
-| `Terminal: command not run, the terminal is unavailable` | warn | `outcome: unavailable`; `message` has the reason. |
-| `Terminal: command refused, the avatar has no terminal` | warn | `outcome: refused`. |
-| `Terminal: ask not approved` | info | The card was declined or timed out (`askId`, `avatarId`, `decision`). |
-| `Terminal: unknown approval key refused` | warn | An approval key nobody issued; a model tried to approve by itself. |
+| Message                                                   | Level | Meaning                                                                                                                         |
+| --------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `Terminal: start requested`                               | info  | A start began (`url`, `platform`, `places`).                                                                                    |
+| `Terminal: container reused`                              | info  | A daemon with the same places was already running.                                                                              |
+| `Terminal: launching the container`                       | info  | `start.ps1` was started; `reason` is `not running` or `places changed`, with its `script`, `logFile` and `errorLogFile`.        |
+| `Terminal: daemon answered`                               | info  | The daemon came up; `waitedMs` is how long it took.                                                                             |
+| `Terminal: workspace ready`                               | info  | The workspace exists; `replaced` (an old one was deleted first) and `started` (a stopped one was started).                      |
+| `Terminal: ready`                                         | info  | Start finished (`places`, `durationMs`).                                                                                        |
+| `Terminal: could not start`                               | error | Start failed: `error`, and `status` and `code` when Mirage answered with an error. The tool says the terminal is not available. |
+| `Terminal: restarting after the daemon stopped answering` | warn  | A call found the daemon gone (or an earlier start had failed); `cause` says why.                                                |
+| `Terminal: command ran`                                   | info  | Mirage ran the line. `outcome: ran`.                                                                                            |
+| `Terminal: command returned an error`                     | warn  | Mirage ran it and reported an error (`outcome: error`).                                                                         |
+| `Terminal: command held for approval`                     | info  | Mirage held a delete or push (`outcome: ask`, with `askId` and `reason`); a card is waiting.                                    |
+| `Terminal: command failed`                                | warn  | The call threw (`outcome: failed`, `error`, and `status`/`code` from Mirage).                                                   |
+| `Terminal: command not run, the terminal is unavailable`  | warn  | `outcome: unavailable`; `error` has the reason.                                                                                 |
+| `Terminal: command refused, the avatar has no terminal`   | warn  | `outcome: refused`.                                                                                                             |
+| `Terminal: ask not approved`                              | info  | The card was declined or timed out (`askId`, `avatarId`, `decision`).                                                           |
+| `Terminal: unknown approval key refused`                  | warn  | An approval key nobody issued; a model tried to approve by itself.                                                              |
 
 A command run again after Kevin approved it logs the same line as any run, with `approved: true` and the `askId`.
 

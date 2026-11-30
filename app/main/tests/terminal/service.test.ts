@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -94,7 +95,23 @@ describe('TerminalService on Windows', () => {
     expect(service.unavailableReason()).toContain('did not answer');
     expect(logger.error).toHaveBeenCalledWith(
       'Terminal: could not start',
-      expect.objectContaining({ message: expect.stringContaining('did not answer') }),
+      expect.objectContaining({ error: expect.stringContaining('did not answer') }),
+    );
+  });
+
+  it("fails at once with the start script's error instead of waiting out the deadline", async () => {
+    const { service, launch, logger } = setup('win32', [], false);
+    launch.mockImplementation(() => {
+      const logs = path.join(userData, 'logs');
+      mkdirSync(logs, { recursive: true });
+      writeFileSync(path.join(logs, 'mirage.err.log'), 'docker: invalid spec: too many colons\n');
+    });
+    await service.start();
+    expect(service.unavailableReason()).toContain('too many colons');
+    expect(service.unavailableReason()).not.toContain('did not answer');
+    expect(logger.error).toHaveBeenCalledWith(
+      'Terminal: could not start',
+      expect.objectContaining({ error: expect.stringContaining('start script failed') }),
     );
   });
 });

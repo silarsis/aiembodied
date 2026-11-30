@@ -189,7 +189,7 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
           durationMs: Date.now() - startedAt,
           isError: true,
           outputChars: 0,
-          message,
+          error: message,
           ...mirageErrorFields(error),
         },
       );
@@ -275,7 +275,7 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
     client.answerAsk(WORKSPACE_ID, line.askId, 'deny').catch((error: unknown) =>
       terminalLog(deps.logger, 'warn', 'could not deny a declined ask', {
         askId: line.askId,
-        message: error instanceof Error ? error.message : String(error),
+        error: error instanceof Error ? error.message : String(error),
         ...mirageErrorFields(error),
       }),
     );

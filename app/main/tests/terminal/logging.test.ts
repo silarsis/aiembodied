@@ -133,7 +133,7 @@ describe('terminal logging', () => {
     const failure = records.find((r) => r.message === 'Terminal: could not start');
     expect(failure?.level).toBe('error');
     expect(failure?.data).toMatchObject({ status: 422, code: 'bad_config' });
-    expect(String(failure?.data.message)).toContain('422');
+    expect(String(failure?.data.error)).toContain('422');
   });
 
   it('logs one info line per command with the command, size and output under output', async () => {
@@ -173,7 +173,7 @@ describe('terminal logging', () => {
       level: 'warn',
       data: { outcome: 'failed', status: 500, code: 'internal', command: 'boom' },
     });
-    expect(String(failed?.data.message)).toContain('500');
+    expect(String(failed?.data.error)).toContain('500');
   });
 
   it('logs a refused avatar and an unavailable terminal', async () => {

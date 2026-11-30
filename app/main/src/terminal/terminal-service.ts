@@ -6,7 +6,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { SecretStore } from '../config/secret-store.js';
 import type { TerminalConfig } from '../shared/terminal/types.js';
@@ -17,6 +17,7 @@ import { buildWorkspace, WORKSPACE_ID } from './workspace.js';
 const TOKEN_SECRET_KEY = 'MIRAGE_AUTH_TOKEN';
 const DEFAULT_URL = 'http://127.0.0.1:8765';
 const READY_TIMEOUT_MS = 90_000;
+const SCRIPT_ERROR_LINES = 15;
 
 /** What the tool needs from a running terminal. */
 export type TerminalClient = Pick<MirageClient, 'ensureSession' | 'shell' | 'answerAsk'>;
@@ -77,7 +78,7 @@ export class TerminalService {
       this.ready = null;
       this.failure = error instanceof Error ? error.message : String(error);
       terminalLog(logger, 'error', 'could not start', {
-        message: this.failure,
+        error: this.failure,
         durationMs: Date.now() - startedAt,
         ...mirageErrorFields(error),
       });
@@ -155,11 +156,14 @@ export class TerminalService {
       return;
     }
 
+    const waitStart = Date.now();
     this.launchScript(placesFile, token, url, running ? 'places changed' : 'not running');
     await writeFile(signatureFile, signature, 'utf8');
-    const waitStart = Date.now();
     const deadline = waitStart + (this.options.readyTimeoutMs ?? READY_TIMEOUT_MS);
     while (!(await client.isUp())) {
+      // The start script fails within seconds and says why on stderr; don't wait out the deadline.
+      const scriptError = await this.scriptError(waitStart);
+      if (scriptError) throw new Error(`The Mirage start script failed: ${scriptError}`);
       if (Date.now() > deadline) {
         throw new Error(
           `Mirage did not answer at ${url} within ${Math.round((this.options.readyTimeoutMs ?? READY_TIMEOUT_MS) / 1000)} seconds. See mirage.err.log in ${path.join(this.options.userDataPath, 'logs')}.`,
@@ -204,6 +208,15 @@ export class TerminalService {
       this.options.launch ??
       ((cmd, childEnv) => launchPowerShell(cmd, childEnv, this.options.logger))
     )(command, env);
+  }
+
+  /** The tail of this launch's mirage.err.log, or null while it is empty (or left from an earlier launch). */
+  private async scriptError(launchedAt: number): Promise<string | null> {
+    const file = path.join(this.options.userDataPath, 'logs', 'mirage.err.log');
+    const info = await stat(file).catch(() => null);
+    if (!info || info.size === 0 || info.mtimeMs < launchedAt - 1000) return null;
+    const text = (await readFile(file, 'utf8')).trim();
+    return text ? text.split(/\r?\n/).slice(-SCRIPT_ERROR_LINES).join('\n') : null;
   }
 
   private async token(): Promise<string> {
@@ -252,7 +265,7 @@ function launchPowerShell(command: string, env: NodeJS.ProcessEnv, logger: Termi
   );
   child.on('error', (error) =>
     terminalLog(logger, 'error', 'could not start PowerShell for Mirage', {
-      message: error.message,
+      error: error.message,
     }),
   );
   child.unref();
