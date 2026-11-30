@@ -532,9 +532,10 @@ export class LocalVoiceService {
     }
     const allowed = (preview || request.noTools ? [] : (this.tools?.list() ?? [])).filter(
       (tool) =>
-        tool.confirmationLevel === 'none' ||
-        tool.confirmationLevel === 'notify' ||
-        (tool.confirmationLevel === 'confirm' && this.approvals !== undefined),
+        (tool.offeredTo?.(this.avatarId) ?? true) &&
+        (tool.confirmationLevel === 'none' ||
+          tool.confirmationLevel === 'notify' ||
+          (tool.confirmationLevel === 'confirm' && this.approvals !== undefined)),
     );
     // A reading station's tools are offered as one lookup tool ("go_to_bookshelf"); the rest as they are.
     const tools = this.stations?.offer?.(allowed) ?? allowed;

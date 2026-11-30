@@ -1,0 +1,171 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ApprovalBroker } from '../../src/tools/approvals.js';
+import { ToolRegistry } from '../../src/tools/tool-registry.js';
+import type { TerminalClient } from '../../src/terminal/terminal-service.js';
+import { createTerminalTool } from '../../src/terminal/tool.js';
+import { FIXED_CONFIG } from './fixed-config.js';
+
+const TERMINAL_TOOL_ID = 'terminal:terminal';
+const ASK =
+  'rm: Permission denied\nrequires approval: Deleting files needs Kevin (ask a42199da2e54)\n';
+
+function setup(
+  replies: Array<{ text: string; isError: boolean }>,
+  options: { down?: boolean } = {},
+) {
+  const shell = vi.fn(async () => replies.shift() ?? { text: '', isError: false });
+  const client = {
+    ensureSession: vi.fn(async () => undefined),
+    shell,
+    answerAsk: vi.fn(async () => undefined),
+  } satisfies TerminalClient;
+  const registry = new ToolRegistry();
+  const broker = new ApprovalBroker({ registry, logger: { info: vi.fn(), warn: vi.fn() } });
+  const logger = { warn: vi.fn() };
+  const tool = createTerminalTool({
+    config: () => FIXED_CONFIG,
+    client: () => (options.down ? null : client),
+    unavailableReason: () => 'Docker is not running.',
+    approvals: broker,
+    logger,
+  });
+  registry.register(tool);
+  return { client, registry, broker, tool, logger };
+}
+
+describe('the terminal tool', () => {
+  it('runs a line as the calling avatar and returns the output', async () => {
+    const { registry, client } = setup([{ text: 'hello\n', isError: false }]);
+    const result = await registry.execute(
+      TERMINAL_TOOL_ID,
+      { command: 'echo hello' },
+      { avatarId: 'bob' },
+    );
+    expect(result).toMatchObject({ success: true, data: 'hello\n' });
+    expect(client.ensureSession).toHaveBeenCalledWith('aiembodied', 'bob', 'avatar-bob');
+    expect(client.shell).toHaveBeenCalledWith('aiembodied', 'bob', 'echo hello');
+  });
+
+  it('is Echo when no avatar is named', async () => {
+    const { registry, client } = setup([{ text: '/home/echo\n', isError: false }]);
+    await registry.execute(TERMINAL_TOOL_ID, { command: 'pwd' });
+    expect(client.shell).toHaveBeenCalledWith('aiembodied', 'echo', 'pwd');
+  });
+
+  it('is offered only to configured characters', () => {
+    const { tool } = setup([]);
+    expect(tool.offeredTo?.('echo')).toBe(true);
+    expect(tool.offeredTo?.('bob')).toBe(true);
+    expect(tool.offeredTo?.('sage')).toBe(false);
+  });
+
+  it('refuses an avatar without a terminal', async () => {
+    const { registry, client } = setup([]);
+    const result = await registry.execute(
+      TERMINAL_TOOL_ID,
+      { command: 'ls' },
+      { avatarId: 'sage' },
+    );
+    expect(result).toMatchObject({ success: false, error: 'sage has no terminal.' });
+    expect(client.shell).not.toHaveBeenCalled();
+  });
+
+  it('says so when the terminal is not available', async () => {
+    const { registry } = setup([], { down: true });
+    const result = await registry.execute(
+      TERMINAL_TOOL_ID,
+      { command: 'ls' },
+      { avatarId: 'echo' },
+    );
+    expect(result).toMatchObject({ success: false });
+    expect(result.error).toContain('The terminal is not available: Docker is not running.');
+  });
+
+  it('cuts long output', async () => {
+    const { registry } = setup([{ text: 'x'.repeat(20_000), isError: false }]);
+    const result = await registry.execute(
+      TERMINAL_TOOL_ID,
+      { command: 'cat big' },
+      { avatarId: 'echo' },
+    );
+    expect(String(result.data).length).toBeLessThan(16_300);
+    expect(String(result.data)).toContain('Output cut: 4000 more characters');
+  });
+
+  it('turns an ask into a card-only approval, and runs the line again once approved', async () => {
+    const { registry, broker, client } = setup([
+      { text: ASK, isError: true },
+      { text: '', isError: false },
+    ]);
+    const result = await registry.execute(
+      TERMINAL_TOOL_ID,
+      { command: 'rm /shared/a.txt' },
+      { avatarId: 'echo' },
+    );
+    expect(String(result.data)).toContain('Waiting for Kevin to approve on the screen');
+    const [approval] = broker.list();
+    expect(approval).toMatchObject({
+      cardOnly: true,
+      requestedBy: 'avatar:echo',
+      toolId: TERMINAL_TOOL_ID,
+    });
+    expect(approval.summary).toBe('run in terminal: rm /shared/a.txt');
+    expect(approval.params).toMatchObject({ command: 'rm /shared/a.txt' });
+
+    expect(await broker.approve(approval.id, 'voice')).toBeNull();
+    const outcome = await broker.approve(approval.id, 'card');
+    expect(outcome).toMatchObject({ decision: 'approved', ok: true, result: '(no output)' });
+    expect(client.answerAsk).toHaveBeenCalledWith('aiembodied', 'a42199da2e54', 'allow');
+    expect(client.shell).toHaveBeenLastCalledWith('aiembodied', 'echo', 'rm /shared/a.txt');
+  });
+
+  it('asks once for the same held line', async () => {
+    const { registry, broker } = setup([
+      { text: ASK, isError: true },
+      { text: ASK, isError: true },
+    ]);
+    await registry.execute(TERMINAL_TOOL_ID, { command: 'rm /shared/a.txt' }, { avatarId: 'echo' });
+    await registry.execute(TERMINAL_TOOL_ID, { command: 'rm /shared/a.txt' }, { avatarId: 'echo' });
+    expect(broker.list()).toHaveLength(1);
+  });
+
+  it('denies the ask when Kevin declines, and the line can no longer be approved', async () => {
+    const { registry, broker, client } = setup([{ text: ASK, isError: true }]);
+    await registry.execute(TERMINAL_TOOL_ID, { command: 'rm /shared/a.txt' }, { avatarId: 'echo' });
+    const [approval] = broker.list();
+    const params = approval.params;
+    broker.decline(approval.id);
+    expect(client.answerAsk).toHaveBeenCalledWith('aiembodied', 'a42199da2e54', 'deny');
+    const replay = await registry.execute(TERMINAL_TOOL_ID, params);
+    expect(replay).toMatchObject({ success: false, error: 'That approval is not known.' });
+  });
+
+  it('denies the ask when nobody answers in time', async () => {
+    vi.useFakeTimers();
+    try {
+      const { registry, broker, client } = setup([{ text: ASK, isError: true }]);
+      await registry.execute(
+        TERMINAL_TOOL_ID,
+        { command: 'rm /shared/a.txt' },
+        { avatarId: 'echo' },
+      );
+      await vi.advanceTimersByTimeAsync(31 * 60_000);
+      broker.list();
+      expect(client.answerAsk).toHaveBeenCalledWith('aiembodied', 'a42199da2e54', 'deny');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('refuses a forged approval key, so a model cannot approve its own delete', async () => {
+    const { registry, client } = setup([]);
+    const result = await registry.execute(
+      TERMINAL_TOOL_ID,
+      { command: 'rm /shared/a.txt', approvalKey: 'made-up' },
+      { avatarId: 'echo' },
+    );
+    expect(result).toMatchObject({ success: false, error: 'That approval is not known.' });
+    expect(client.answerAsk).not.toHaveBeenCalled();
+    expect(client.shell).not.toHaveBeenCalled();
+  });
+});

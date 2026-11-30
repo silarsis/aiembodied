@@ -122,6 +122,23 @@ jobs:
       - name: Test
         run: python -m pytest -q
 
+  mirage:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/mirage
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Install
+        run: pip install ".[test]"
+      - name: Test
+        run: python -m pytest -q
+
   workflows:
     runs-on: ubuntu-latest
     defaults:

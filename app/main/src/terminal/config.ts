@@ -1,0 +1,110 @@
+/**
+ * The terminal settings kept in preferences.json: which folders the avatars' virtual terminal can
+ * reach, and which characters have a terminal (see docs/features/terminal.md).
+ */
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import type { TerminalCharacter, TerminalConfig, TerminalPlace } from '../shared/terminal/types.js';
+
+const PLACE_NAME_PATTERN = /^[a-z0-9-]+$/;
+/** The terminal's own scratch memory. */
+const RESERVED_MOUNT_PATHS = new Set(['/', '/scratch']);
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function isMountPath(value: string): boolean {
+  return (
+    value.startsWith('/') &&
+    !value.endsWith('/') &&
+    !value.includes('//') &&
+    !value.split('/').some((part) => part === '.' || part === '..') &&
+    !RESERVED_MOUNT_PATHS.has(value)
+  );
+}
+
+/** Keep only well-formed places and characters; duplicates are dropped. Returns undefined when there is no terminal section. */
+export function sanitizeTerminalConfig(input: unknown): TerminalConfig | undefined {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined;
+  const record = input as Record<string, unknown>;
+  const names = new Set<string>();
+  const mountPaths = new Set<string>();
+  const places: TerminalPlace[] = [];
+  for (const entry of Array.isArray(record.places) ? record.places : []) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const item = entry as Record<string, unknown>;
+    const name = text(item.name);
+    const hostPath = text(item.hostPath);
+    const mountPath = text(item.mountPath);
+    if (!name || !PLACE_NAME_PATTERN.test(name) || names.has(name)) continue;
+    if (!hostPath || !mountPath || !isMountPath(mountPath) || mountPaths.has(mountPath)) continue;
+    names.add(name);
+    mountPaths.add(mountPath);
+    places.push({ name, hostPath, mountPath, readOnly: item.readOnly === true });
+  }
+  const avatarIds = new Set<string>();
+  const characters: TerminalCharacter[] = [];
+  for (const entry of Array.isArray(record.characters) ? record.characters : []) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const item = entry as Record<string, unknown>;
+    const avatarId = text(item.avatarId);
+    if (!avatarId || avatarIds.has(avatarId)) continue;
+    avatarIds.add(avatarId);
+    const own = Array.isArray(item.places) ? item.places.map(text) : [];
+    characters.push({
+      avatarId,
+      places: [...new Set(own.filter((name): name is string => !!name && names.has(name)))],
+    });
+  }
+  return { enabled: record.enabled === true, places, characters };
+}
+
+export interface TerminalSeedOptions {
+  /** The person's Documents folder, where the terminal's own folders are made. */
+  documentsPath: string;
+  /** The app's own checkout: its docs and main-process code are offered read-only when it is a git checkout. */
+  repoRoot?: string;
+  platform: string;
+  exists?: (file: string) => boolean;
+}
+
+/** The first run: Echo gets a home, a shared folder and a read-only look at the repository. */
+export function seedTerminalConfig(options: TerminalSeedOptions): TerminalConfig {
+  const base = path.join(options.documentsPath, 'aiembodied-terminal');
+  const places: TerminalPlace[] = [
+    {
+      name: 'home-echo',
+      hostPath: path.join(base, 'home', 'echo'),
+      mountPath: '/home/echo',
+      readOnly: false,
+    },
+    { name: 'shared', hostPath: path.join(base, 'shared'), mountPath: '/shared', readOnly: false },
+  ];
+  if (options.repoRoot && (options.exists ?? existsSync)(path.join(options.repoRoot, '.git'))) {
+    places.push(
+      {
+        name: 'repo-docs',
+        hostPath: path.join(options.repoRoot, 'docs'),
+        mountPath: '/repo/docs',
+        readOnly: true,
+      },
+      {
+        name: 'repo-main-src',
+        hostPath: path.join(options.repoRoot, 'app', 'main', 'src'),
+        mountPath: '/repo/app-main-src',
+        readOnly: true,
+      },
+    );
+  }
+  return {
+    enabled: options.platform === 'win32',
+    places,
+    characters: [{ avatarId: 'echo', places: places.map((place) => place.name) }],
+  };
+}
+
+/** TERMINAL_ENABLED=0 switches the terminal off whatever the saved settings say. */
+export function terminalForcedOff(env: NodeJS.ProcessEnv): boolean {
+  return env.TERMINAL_ENABLED?.trim() === '0';
+}

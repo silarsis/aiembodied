@@ -202,7 +202,8 @@ import type { CodingView } from './shared/coding/coding-service-types.js';
 import { CodingMemoryWriter } from './coding/memory-writer.js';
 import { CodingNudger } from './coding/nudger.js';
 import { CODING_SERVER_ID, CODING_TOOL_IDS, createCodingTools } from './coding/tools.js';
-import { ApprovalBroker, type ApprovalOutcome } from './tools/approvals.js';
+import { ApprovalBroker, avatarIdOfAddress, type ApprovalOutcome } from './tools/approvals.js';
+import { startTerminal } from './terminal/setup.js';
 import type { PendingApproval } from './shared/tools/approvals-types.js';
 import { registerApprovalsIpc } from './tools/approvals-ipc.js';
 import { LlmLibrary } from './local-llm/llm-library.js';
@@ -210,7 +211,7 @@ import type { LocalLlmSettings } from './shared/local-llm/llm-settings-types.js'
 import { VisionModel } from './local-vision/vision-model.js';
 import { VisionServer, withVisionServer } from './local-vision/vision-server.js';
 import { MCPManager } from './mcp/mcp-manager.js';
-import { ToolRegistry } from './tools/tool-registry.js';
+import { ToolRegistry, avatarTools } from './tools/tool-registry.js';
 import { StationRegistry } from './stations/station-registry.js';
 import { StationTrips } from './stations/station-trips.js';
 import { PursuitManager } from './pursuits/pursuit-manager.js';
@@ -996,13 +997,6 @@ function mirrorFor(avatarId: string = DEFAULT_AVATAR_ID): SwitchboardMirror | un
   return avatarPlumbing.get(avatarId)?.mirror;
 }
 
-/** The avatar a switchboard address such as `avatar:echo` names (Echo for anything else). */
-function avatarIdOfAddress(address: string | undefined): string {
-  return address?.startsWith('avatar:')
-    ? address.slice('avatar:'.length) || DEFAULT_AVATAR_ID
-    : DEFAULT_AVATAR_ID;
-}
-
 /**
  * The voice service for an avatar, made on first use with that avatar's own history and notes
  * and the shared engines. Null until provider settings have been applied.
@@ -1144,17 +1138,6 @@ async function runVoiceTurn(
     if (activeVoiceRequests.get(avatarId) === payload.requestId)
       activeVoiceRequests.delete(avatarId);
   }
-}
-
-/** The registry as one avatar uses it: the same tools, each call carrying the avatar's id. */
-function avatarTools(
-  registry: ToolRegistry,
-  avatarId: string,
-): Pick<ToolRegistry, 'list' | 'execute'> {
-  return {
-    list: () => registry.list(),
-    execute: (toolId, params) => registry.execute(toolId, params, { avatarId }),
-  };
 }
 
 function createVoiceService(avatarId: string): LocalVoiceService {
@@ -2197,6 +2180,7 @@ app.whenReady().then(async () => {
     logger,
     openAIClientFactory: getOpenAIClient,
     repoRoot: path.resolve(__dirname, '../../..'),
+    documentsPath: app.getPath('documents'),
   });
 
   if (!switchboardBus) {
@@ -2595,6 +2579,16 @@ app.whenReady().then(async () => {
   }
 
   const appConfig = manager.getConfig();
+  if (toolRegistry && approvalBroker)
+    startTerminal({
+      config: manager,
+      secretStore,
+      userDataPath: app.getPath('userData'),
+      repoRoot: path.resolve(__dirname, '../../..'),
+      logger,
+      registry: toolRegistry,
+      approvals: approvalBroker,
+    });
   const comfyPool = new ComfyUIPool({
     routing: () => manager.getConfig().models,
     logDirectory: path.join(app.getPath('userData'), 'logs'),

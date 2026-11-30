@@ -22,6 +22,7 @@ its own doc in [`docs/features/`](features/README.md), and the coding rules are 
                  │   :1235 STT       workflows :8198 + Temporal :7233   coder :8195          │
                  │   :1237 vision    laya :8197 (quick decisions)       searxng :8888        │
                  │   ComfyUI :8188   aicontroller :8200 (optional GPU lease manager)         │
+                 │   mirage :8765 (avatars' virtual terminal, in a wslc container)           │
                  └──────────────────────────────▲────────────────────────────────────────────┘
                                                 │ room link (WebSocket :8791, Tailscale only)
                            other PCs (satellite Electron), phones (Android shell), browsers
@@ -36,7 +37,7 @@ Three kinds of process, each with a fixed job:
    motion playback and the settings UI. It holds no secrets and reaches main only through the preload bridge.
 3. **Python services** (`services/*`) are small HTTP servers, each doing one heavy or model-bound job with its own
    venv, README, tests and port. `pnpm dev:run` (`scripts/local-services.mjs`) starts the ones this PC's model routes
-   use; main itself starts only a few on demand (ComfyUI, and llama-server swaps for coding or head painting). The
+   use; main itself starts only a few on demand (ComfyUI, the Mirage terminal container, and llama-server swaps for coding or head painting). The
    app keeps working, with less, when one is down.
 
 Model servers (llama-server, ComfyUI, STT, vision) are not ours. They are reached through **model routing**
@@ -80,6 +81,8 @@ and other PCs and phones are paired places that draw one room each over the room
 **Agent time.** Each avatar has a life workflow on Temporal (`services/workflows`). The workflow calls back into the app
 with `agent.act` (think, say, use a tool, ask, start a pursuit, sleep), and `agent-time/` answers it. Pursuits
 (`pursuits/`, e.g. reading at a station) run on the avatar's own model, one at a time, so conversation always has a slot.
+
+**Terminal.** An avatar's `terminal` tool runs lines in Mirage (`services/mirage`, :8765), a virtual bash in a container that sees only the folders the settings give each character. Main (`terminal/`) starts the container, builds its workspace and turns Mirage's asks into approval cards (`docs/features/terminal.md`).
 
 **Events.** The switchboard (`services/switchboard`) journals events (turns, tool calls, approvals, decisions). For now
 the app only mirrors onto it, and nothing waits for it.

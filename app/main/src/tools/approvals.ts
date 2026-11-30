@@ -316,6 +316,11 @@ function summarize(tool: RegisteredTool, params: unknown): string {
   return `${tool.toolName.replace(/_/g, ' ')} ${args.length > 120 ? `${args.slice(0, 120)}…` : args}`;
 }
 
+/** The avatar a switchboard address such as `avatar:echo` names (Echo for anything else). */
+export function avatarIdOfAddress(address: string | undefined): string {
+  return address?.startsWith('avatar:') ? address.slice('avatar:'.length) || 'echo' : 'echo';
+}
+
 /** The sentence Echo sees when an approval is settled, for the turn that settled it or a later update. */
 export function describeOutcome(outcome: ApprovalOutcome, maxResultChars = 800): string {
   const { approval } = outcome;

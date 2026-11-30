@@ -73,11 +73,11 @@ Run these from the repository root:
 Document any deviations or extra checks in the PR description.
 
 ## Architecture map
-- **Electron main** (`app/main/src/`, entry `main.ts`): config and secrets (`config/`, Zod, keytar), SQLite store (`memory/`), model routing (`shared/config/model-routing.ts`: every model job goes to a server picked per use in Models and servers), the voice loop (`local-voice/`), avatars and the floor (`avatars/`, `floor/`), places, satellites and the room hub (`places/`, `satellite/`, `room-hub/`), stations and pursuits, agent time, MCP and tools, the wake word worker (`wake-word/`), and clients for every Python service.
+- **Electron main** (`app/main/src/`, entry `main.ts`): config and secrets (`config/`, Zod, keytar), SQLite store (`memory/`), model routing (`shared/config/model-routing.ts`: every model job goes to a server picked per use in Models and servers), the voice loop (`local-voice/`), avatars and the floor (`avatars/`, `floor/`), places, satellites and the room hub (`places/`, `satellite/`, `room-hub/`), stations and pursuits, agent time, MCP and tools, the avatars' terminal (`terminal/`), the wake word worker (`wake-word/`), and clients for every Python service.
 - **Preload bridge** (`app/main/src/preload.ts` plus `shared/bridge/create-bridge.ts`): the only way the renderer reaches main. Channels are sorted for satellites in `shared/satellite/channels.ts`.
 - **Shared** (`app/main/src/shared/<feature>/`): pure TypeScript both sides run, including the bridge types.
 - **Renderer** (`app/renderer/src/`, Vite + React + three.js): stage, avatars (`avatar/`, one `AvatarActor` per character), 3D rooms (`rooms/`), audio and the local voice client (`realtime/`), settings pop-ups, satellite and web-satellite pages.
-- **Python services** (`services/*`, each a small HTTP service with its own README and port): `speech` (STT/TTS), `motion` (text to motion), `memory` (long-term memory, PostgreSQL + pgvector), `switchboard` (event bus), `workflows` + `temporal` (agent time), `coder` (coding runner), `laya` (quick decisions), `searxng`, `avatar-face`, `avatar-paint`, `wakeword-trainer`.
+- **Python services** (`services/*`, each a small HTTP service with its own README and port): `speech` (STT/TTS), `motion` (text to motion), `memory` (long-term memory, PostgreSQL + pgvector), `switchboard` (event bus), `workflows` + `temporal` (agent time), `coder` (coding runner), `laya` (quick decisions), `searxng`, `mirage` (the avatars' virtual terminal, :8765, in a wslc container), `avatar-face`, `avatar-paint`, `wakeword-trainer`.
 - **Other**: `android-room/` (Kotlin WebView phone room), `scripts/` (dev, install and service start-up), `experiments/` (local-only investigations).
 
 ## Rules from experience

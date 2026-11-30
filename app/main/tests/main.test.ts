@@ -82,8 +82,8 @@ const ConfigManagerMock = vi.fn(function () {
         routes: models.routes,
       };
     },
-    getCoding: () =>
-      (getConfigMock() as { coding?: unknown } | undefined)?.coding ?? { workspaces: [] },
+    getCoding: () => getConfigMock()?.coding ?? { workspaces: [] },
+    getTerminal: () => ({ enabled: false, places: [], characters: [] }),
   };
 });
 

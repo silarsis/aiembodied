@@ -10,6 +10,12 @@ import {
   seedCodingConfig,
   type CodingConfig,
 } from '../coding/config.js';
+import {
+  sanitizeTerminalConfig,
+  seedTerminalConfig,
+  terminalForcedOff,
+} from '../terminal/config.js';
+import type { TerminalConfig } from '../shared/terminal/types.js';
 import type { SecretStore } from './secret-store.js';
 import type { PreferencesStore } from './preferences-store.js';
 import type { AudioDevicePreferences } from '../shared/config/preferences-store-types.js';
@@ -66,6 +72,9 @@ export interface ConfigManagerOptions {
   /** The app's own checkout: the first coding workspace. */
   repoRoot?: string;
   pathExists?: (file: string) => boolean;
+  /** The person's Documents folder: the first terminal settings put the terminal's own folders there. */
+  documentsPath?: string;
+  platform?: string;
 }
 
 export class ConfigValidationError extends Error {
@@ -156,8 +165,12 @@ export class ConfigManager {
   private readonly keysFromEnv = new Set<string>();
   /** The coding section as saved (or seeded); undefined until there is one. */
   private storedCoding?: CodingConfig;
+  /** The terminal section as saved (or seeded); undefined until there is one. */
+  private storedTerminal?: TerminalConfig;
   private readonly repoRoot?: string;
   private readonly pathExists: (file: string) => boolean;
+  private readonly documentsPath?: string;
+  private readonly platform: string;
 
   constructor(options: ConfigManagerOptions = {}) {
     this.secretStore = options.secretStore;
@@ -168,6 +181,8 @@ export class ConfigManager {
     this.openAIClientFactory = options.openAIClientFactory;
     this.repoRoot = options.repoRoot;
     this.pathExists = options.pathExists ?? existsSync;
+    this.documentsPath = options.documentsPath;
+    this.platform = options.platform ?? process.platform;
   }
 
   async load(): Promise<AppConfig> {
@@ -200,6 +215,17 @@ export class ConfigManager {
       // The first time: the app's own repository is the first workspace.
       this.storedCoding = seedCodingConfig(this.repoRoot, this.pathExists) ?? undefined;
       seededCoding = Boolean(this.storedCoding);
+    }
+    this.storedTerminal = sanitizeTerminalConfig(storedPreferences.terminal);
+    let seededTerminal = false;
+    if (!this.storedTerminal && this.documentsPath) {
+      this.storedTerminal = seedTerminalConfig({
+        documentsPath: this.documentsPath,
+        repoRoot: this.repoRoot,
+        platform: this.platform,
+        exists: this.pathExists,
+      });
+      seededTerminal = true;
     }
     const comfyUiBaseUrl = this.env.COMFYUI_BASE_URL?.trim() || DEFAULT_COMFYUI_BASE_URL;
     await this.loadServerKeys();
@@ -243,8 +269,12 @@ export class ConfigManager {
     };
 
     this.config = config;
-    if (seededCoding && this.preferencesStore) {
-      await this.preferencesStore.save({ ...storedPreferences, coding: this.storedCoding });
+    if ((seededCoding || seededTerminal) && this.preferencesStore) {
+      await this.preferencesStore.save({
+        ...storedPreferences,
+        ...(seededCoding ? { coding: this.storedCoding } : {}),
+        ...(seededTerminal ? { terminal: this.storedTerminal } : {}),
+      });
     }
     this.logger.info('Configuration loaded.', {
       hasRealtimeApiKey: Boolean(config.realtimeApiKey),
@@ -325,6 +355,7 @@ export class ConfigManager {
       ...(Object.keys(this.storedProviders).length > 0 ? { providers: this.storedProviders } : {}),
       ...(Object.keys(this.storedModels).length > 0 ? { models: this.storedModels } : {}),
       ...(this.storedCoding ? { coding: this.storedCoding } : {}),
+      ...(this.storedTerminal ? { terminal: this.storedTerminal } : {}),
     });
 
     return this.getRendererConfig();
@@ -376,6 +407,14 @@ export class ConfigManager {
   /** The coding settings (runner, workspaces, coder model file). */
   getCoding(): CodingConfig {
     return structuredClone(this.getConfig().coding);
+  }
+
+  /** The terminal settings (places and characters); off when there are none or TERMINAL_ENABLED=0. */
+  getTerminal(): TerminalConfig {
+    const terminal = structuredClone(
+      this.storedTerminal ?? { enabled: false, places: [], characters: [] },
+    );
+    return terminalForcedOff(this.env) ? { ...terminal, enabled: false } : terminal;
   }
 
   /** Save new coding settings; an unknown runner falls back to the built-in one. */

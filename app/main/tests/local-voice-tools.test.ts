@@ -325,6 +325,33 @@ describe('LocalVoiceService tool approval', () => {
   });
 });
 
+describe('LocalVoiceService tool offering by avatar', () => {
+  it('offers a tool made for some avatars only to them', async () => {
+    const forAvatars = (toolName: string, avatarIds: string[]): RegisteredTool => ({
+      id: `test:${toolName}`,
+      serverId: 'test',
+      toolName,
+      description: toolName,
+      inputSchema: { type: 'object' },
+      enabled: true,
+      confirmationLevel: 'notify',
+      offeredTo: (avatarId) => avatarIds.includes(avatarId),
+      execute: async () => 'ok',
+    });
+    const { service, chats } = makeService([[{ content: 'Hi.' }]], new FakeSearch(), [
+      forAvatars('for_echo', ['echo']),
+      forAvatars('for_sage', ['sage']),
+    ]);
+
+    await service.respond({ requestId: 'r1', text: 'Hello.' }, () => undefined);
+
+    const offered = (chats[0]?.tools as Array<{ function: { name: string } }>).map(
+      (t) => t.function.name,
+    );
+    expect(offered).toEqual(['web_search', 'for_echo']);
+  });
+});
+
 describe('web search tool', () => {
   it('is registered under a stable id and rejects an empty query', async () => {
     const registry = new ToolRegistry();
