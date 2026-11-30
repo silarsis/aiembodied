@@ -208,6 +208,7 @@ function install(
     talk: {
       getShortcutStatus: vi.fn().mockResolvedValue({ shortcut: 'Ctrl+Space', registered: true }),
       onShortcutStatus: () => () => undefined,
+      onSay: () => () => undefined,
       onTrigger: (listener: () => void) => {
         pressTalk = listener;
         return () => undefined;

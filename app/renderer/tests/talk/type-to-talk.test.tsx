@@ -1,27 +1,37 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { opensTypedPrompt, TypedPrompt } from '../../src/talk/type-to-talk.js';
+import { TypedPrompt, useTypedPromptKey } from '../../src/talk/type-to-talk.js';
 
-function enterOn(target: EventTarget, init: KeyboardEventInit = {}): KeyboardEvent {
+function pressEnter(target: Element, init: KeyboardEventInit = {}): boolean {
   const event = new KeyboardEvent('keydown', {
     key: 'Enter',
     bubbles: true,
     cancelable: true,
     ...init,
   });
-  Object.defineProperty(event, 'target', { value: target });
-  return event;
+  target.dispatchEvent(event);
+  return event.defaultPrevented;
 }
 
-describe('opensTypedPrompt', () => {
+describe('useTypedPromptKey', () => {
+  function opened(enabled = true) {
+    const setOpen = vi.fn();
+    renderHook(() => useTypedPromptKey(enabled, setOpen));
+    return setOpen;
+  }
+
   it('opens on a plain Enter outside controls', () => {
+    const setOpen = opened();
     const div = document.createElement('div');
     document.body.appendChild(div);
-    expect(opensTypedPrompt(enterOn(div))).toBe(true);
-    expect(opensTypedPrompt(enterOn(document.body))).toBe(true);
+    expect(pressEnter(div)).toBe(true);
+    pressEnter(document.body);
+    expect(setOpen).toHaveBeenCalledTimes(2);
+    expect(setOpen).toHaveBeenCalledWith(true);
   });
 
   it('leaves fields, buttons, dialogs, modifiers and other keys alone', () => {
+    const setOpen = opened();
     const input = document.createElement('input');
     const button = document.createElement('button');
     const dialog = document.createElement('div');
@@ -29,13 +39,20 @@ describe('opensTypedPrompt', () => {
     const inner = document.createElement('span');
     dialog.appendChild(inner);
     document.body.append(input, button, dialog);
-    expect(opensTypedPrompt(enterOn(input))).toBe(false);
-    expect(opensTypedPrompt(enterOn(button))).toBe(false);
-    expect(opensTypedPrompt(enterOn(inner))).toBe(false);
-    expect(opensTypedPrompt(enterOn(document.body, { shiftKey: true }))).toBe(false);
-    expect(opensTypedPrompt(enterOn(document.body, { ctrlKey: true }))).toBe(false);
-    expect(opensTypedPrompt(enterOn(document.body, { repeat: true }))).toBe(false);
-    expect(opensTypedPrompt(enterOn(document.body, { key: 'a' }))).toBe(false);
+    pressEnter(input);
+    pressEnter(button);
+    pressEnter(inner);
+    pressEnter(document.body, { shiftKey: true });
+    pressEnter(document.body, { ctrlKey: true });
+    pressEnter(document.body, { repeat: true });
+    pressEnter(document.body, { key: 'a' });
+    expect(setOpen).not.toHaveBeenCalled();
+  });
+
+  it('does nothing while disabled', () => {
+    const setOpen = opened(false);
+    pressEnter(document.body);
+    expect(setOpen).not.toHaveBeenCalled();
   });
 });
 

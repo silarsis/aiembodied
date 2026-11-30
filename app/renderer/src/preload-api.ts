@@ -56,7 +56,11 @@ import type {
   WakeWordOption,
   WakeWordTrainingStatus,
 } from '../../main/src/shared/wake-word/types.js';
-import type { PushToTalkStatus, TalkTriggerEvent } from '../../main/src/shared/talk/types.js';
+import type {
+  PushToTalkStatus,
+  RemoteSayEvent,
+  TalkTriggerEvent,
+} from '../../main/src/shared/talk/types.js';
 import type {
   RealtimeEphemeralTokenRequest,
   RealtimeEphemeralTokenResponse,
@@ -169,6 +173,8 @@ export interface TalkBridge {
   onTrigger(listener: (event: TalkTriggerEvent) => void): () => void;
   getShortcutStatus(): Promise<PushToTalkStatus>;
   onShortcutStatus(listener: (status: PushToTalkStatus) => void): () => void;
+  /** Someone sent a line to be handled as if it had been typed. */
+  onSay(listener: (event: RemoteSayEvent) => void): () => void;
 }
 
 export interface ConversationBridge {

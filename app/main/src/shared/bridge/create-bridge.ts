@@ -61,7 +61,7 @@ import type {
   WakeWordOption,
   WakeWordTrainingStatus,
 } from '../wake-word/types.js';
-import type { PushToTalkStatus, TalkTriggerEvent } from '../talk/types.js';
+import type { PushToTalkStatus, RemoteSayEvent, TalkTriggerEvent } from '../talk/types.js';
 import type {
   DeviceGateBridge,
   DeviceGateState,
@@ -295,6 +295,8 @@ export interface TalkBridge {
   onTrigger(listener: (event: TalkTriggerEvent) => void): () => void;
   getShortcutStatus(): Promise<PushToTalkStatus>;
   onShortcutStatus(listener: (status: PushToTalkStatus) => void): () => void;
+  /** Someone sent a line to be handled as if it had been typed (not offered to satellites). */
+  onSay(listener: (event: RemoteSayEvent) => void): () => void;
 }
 
 export interface ConversationBridge {
@@ -640,6 +642,11 @@ export function createBridge(
       onShortcutStatus: (listener) => {
         const channel = 'talk:shortcut-status';
         const handler = (payload: PushToTalkStatus) => listener(payload);
+        return transport.on(channel, handler);
+      },
+      onSay: (listener) => {
+        const channel = 'talk:say';
+        const handler = (payload: RemoteSayEvent) => listener(payload);
         return transport.on(channel, handler);
       },
     },

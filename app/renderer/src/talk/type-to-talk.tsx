@@ -10,7 +10,7 @@ import {
  * Enter (outside a field, a button or a link, with no modifier) opens the typed prompt. Typing there runs the
  * same turn that speech does.
  */
-export function opensTypedPrompt(event: KeyboardEvent): boolean {
+function opensTypedPrompt(event: KeyboardEvent): boolean {
   if (event.key !== 'Enter' || event.repeat || event.defaultPrevented || event.isComposing) {
     return false;
   }
@@ -27,6 +27,20 @@ export function opensTypedPrompt(event: KeyboardEvent): boolean {
     return false;
   }
   return true;
+}
+
+/** While `enabled`, a plain Enter anywhere opens the prompt. */
+export function useTypedPromptKey(enabled: boolean, setOpen: (open: boolean) => void): void {
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!opensTypedPrompt(event)) return;
+      event.preventDefault();
+      setOpen(true);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [enabled, setOpen]);
 }
 
 /**

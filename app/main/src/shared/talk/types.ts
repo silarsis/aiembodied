@@ -11,3 +11,11 @@ export interface TalkTriggerEvent {
   source: 'shortcut';
   timestamp: number;
 }
+
+/** A line someone sent to be said as if Kevin typed it (a `person.say` event). */
+export interface RemoteSayEvent {
+  text: string;
+  /** The producer, `kind:id`. */
+  from: string;
+  eventId: string;
+}
