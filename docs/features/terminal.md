@@ -73,6 +73,9 @@ characters.
 - Mirage's file layer is about 20 times slower than raw files, and a walk (`find`, `grep -r`) stops at 10,000 files, so
   mount narrow folders only.
 - A file's BOM and CRLF line endings come back as they are.
+- The delete ask covers the `rm`, `rmdir` and `unlink` commands only. A character can still lose a file in its writable
+  places another way (`> file`, `mv`, `sed -i`, a Python script). Read-only places can't be changed at all: they are
+  mounted `:ro` in the container as well as `read` in Mirage.
 - The first container start takes about 15 s (it installs Mirage), a restart about 3 s.
 
 ## Not in phase 1
