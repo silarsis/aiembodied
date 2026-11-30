@@ -21,11 +21,12 @@ function setup(
   } satisfies TerminalClient;
   const registry = new ToolRegistry();
   const broker = new ApprovalBroker({ registry, logger: { info: vi.fn(), warn: vi.fn() } });
-  const logger = { warn: vi.fn() };
+  const logger = { info: vi.fn(), warn: vi.fn() };
   const tool = createTerminalTool({
     config: () => FIXED_CONFIG,
     client: () => (options.down ? null : client),
     unavailableReason: () => 'Docker is not running.',
+    recover: async () => null,
     approvals: broker,
     logger,
   });

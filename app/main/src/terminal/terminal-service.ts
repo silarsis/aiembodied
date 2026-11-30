@@ -10,18 +10,13 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { SecretStore } from '../config/secret-store.js';
 import type { TerminalConfig } from '../shared/terminal/types.js';
-import { MirageClient } from './client.js';
+import { MirageClient, mirageErrorFields } from './client.js';
+import { terminalLog, type TerminalLogger } from './log.js';
 import { buildWorkspace, WORKSPACE_ID } from './workspace.js';
 
 const TOKEN_SECRET_KEY = 'MIRAGE_AUTH_TOKEN';
 const DEFAULT_URL = 'http://127.0.0.1:8765';
 const READY_TIMEOUT_MS = 90_000;
-
-type Logger = {
-  info: (message: string, data?: Record<string, unknown>) => void;
-  warn: (message: string, data?: Record<string, unknown>) => void;
-  error: (message: string, data?: Record<string, unknown>) => void;
-};
 
 /** What the tool needs from a running terminal. */
 export type TerminalClient = Pick<MirageClient, 'ensureSession' | 'shell' | 'answerAsk'>;
@@ -33,7 +28,7 @@ export interface TerminalServiceOptions {
   userDataPath: string;
   /** The checkout holding services/mirage/scripts/start.ps1. */
   repoRoot: string;
-  logger: Logger;
+  logger: TerminalLogger;
   env?: NodeJS.ProcessEnv;
   platform?: string;
   /** Starts a PowerShell command that outlives the app. */
@@ -46,6 +41,8 @@ export interface TerminalServiceOptions {
 export class TerminalService {
   private ready: MirageClient | null = null;
   private failure: string | null = null;
+  private recovery: Promise<MirageClient | null> | null = null;
+  private starting = false;
   private readonly env: NodeJS.ProcessEnv;
   private readonly platform: string;
 
@@ -67,20 +64,56 @@ export class TerminalService {
   /** Start everything; a failure is logged and kept as the reason, never thrown. */
   async start(): Promise<void> {
     const { logger } = this.options;
+    const startedAt = Date.now();
+    this.starting = true;
     try {
       this.ready = await this.bringUp();
       this.failure = null;
-      logger.info('Terminal ready', { places: this.options.config().places.length });
+      terminalLog(logger, 'info', 'ready', {
+        places: this.options.config().places.length,
+        durationMs: Date.now() - startedAt,
+      });
     } catch (error) {
       this.ready = null;
       this.failure = error instanceof Error ? error.message : String(error);
-      logger.error('Terminal could not start', { message: this.failure });
+      terminalLog(logger, 'error', 'could not start', {
+        message: this.failure,
+        durationMs: Date.now() - startedAt,
+        ...mirageErrorFields(error),
+      });
+    } finally {
+      this.starting = false;
     }
+  }
+
+  /**
+   * Start again after the daemon stopped answering (the app stops it on hibernate, suspend and
+   * quit) or after an earlier start failed. Concurrent callers share one restart. Returns the
+   * client when the terminal is ready again; null when it is not, or when the first start is
+   * still running (the tool then says the terminal is still starting).
+   */
+  recover(cause: string): Promise<TerminalClient | null> {
+    if (this.recovery) return this.recovery;
+    if (this.starting) return Promise.resolve(null);
+    terminalLog(this.options.logger, 'warn', 'restarting after the daemon stopped answering', {
+      cause,
+    });
+    this.recovery = this.start()
+      .then(() => this.ready)
+      .finally(() => {
+        this.recovery = null;
+      });
+    return this.recovery;
   }
 
   private async bringUp(): Promise<MirageClient> {
     const config = this.options.config();
     const url = this.env.MIRAGE_URL?.trim() || DEFAULT_URL;
+    terminalLog(this.options.logger, 'info', 'start requested', {
+      url,
+      platform: this.platform,
+      places: config.places.length,
+    });
     const token = await this.token();
     const client = (this.options.makeClient ?? defaultClient)(url, token);
 
@@ -89,7 +122,11 @@ export class TerminalService {
     } else if (!(await client.isUp())) {
       throw new Error(`Mirage is not running at ${url}, and this PC cannot start it.`);
     }
-    await client.createOrReplaceWorkspace(WORKSPACE_ID, buildWorkspace(config));
+    const workspace = await client.createOrReplaceWorkspace(WORKSPACE_ID, buildWorkspace(config));
+    terminalLog(this.options.logger, 'info', 'workspace ready', {
+      workspaceId: WORKSPACE_ID,
+      ...workspace,
+    });
     return client;
   }
 
@@ -112,11 +149,16 @@ export class TerminalService {
     await writeFile(placesFile, places, 'utf8');
     const signature = createHash('sha256').update(places).digest('hex');
     const started = await readFile(signatureFile, 'utf8').catch(() => '');
-    if ((await client.isUp()) && started === signature) return;
+    const running = await client.isUp();
+    if (running && started === signature) {
+      terminalLog(this.options.logger, 'info', 'container reused', { url });
+      return;
+    }
 
-    this.launchScript(placesFile, token, url);
+    this.launchScript(placesFile, token, url, running ? 'places changed' : 'not running');
     await writeFile(signatureFile, signature, 'utf8');
-    const deadline = Date.now() + (this.options.readyTimeoutMs ?? READY_TIMEOUT_MS);
+    const waitStart = Date.now();
+    const deadline = waitStart + (this.options.readyTimeoutMs ?? READY_TIMEOUT_MS);
     while (!(await client.isUp())) {
       if (Date.now() > deadline) {
         throw new Error(
@@ -125,15 +167,24 @@ export class TerminalService {
       }
       await new Promise((resolve) => setTimeout(resolve, this.options.pollMs ?? 1000));
     }
+    terminalLog(this.options.logger, 'info', 'daemon answered', {
+      waitedMs: Date.now() - waitStart,
+    });
   }
 
-  private launchScript(placesFile: string, token: string, url: string): void {
+  private launchScript(placesFile: string, token: string, url: string, reason: string): void {
     const script = path.join(this.options.repoRoot, 'services', 'mirage', 'scripts', 'start.ps1');
     if (!existsSync(script)) {
       throw new Error(`The Mirage start script is missing (${script}); start Mirage by hand.`);
     }
     const logs = path.join(this.options.userDataPath, 'logs');
     mkdirSync(logs, { recursive: true });
+    terminalLog(this.options.logger, 'info', 'launching the container', {
+      reason,
+      script,
+      logFile: path.join(logs, 'mirage.log'),
+      errorLogFile: path.join(logs, 'mirage.err.log'),
+    });
     const port = new URL(url).port;
     const args = ['-NoProfile', '-NonInteractive', '-File', script, '-PlacesFile', placesFile]
       .concat(port ? ['-Port', port] : [])
@@ -177,7 +228,7 @@ function psQuote(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
-function launchPowerShell(command: string, env: NodeJS.ProcessEnv, logger: Logger): void {
+function launchPowerShell(command: string, env: NodeJS.ProcessEnv, logger: TerminalLogger): void {
   const child = spawn(
     'powershell.exe',
     [
@@ -200,7 +251,9 @@ function launchPowerShell(command: string, env: NodeJS.ProcessEnv, logger: Logge
     },
   );
   child.on('error', (error) =>
-    logger.error('Could not start PowerShell for Mirage', { message: error.message }),
+    terminalLog(logger, 'error', 'could not start PowerShell for Mirage', {
+      message: error.message,
+    }),
   );
   child.unref();
 }

@@ -33,7 +33,7 @@ voice model ─ terminal tool ─► TerminalService ─► Mirage daemon (wslc 
   workspace: an identical one is kept, a different one is deleted and made again, a stopped one is started.
   Failing to start is logged and the tool says the terminal is not available.
 - Tool calls are recorded like any other tool call (`onToolResult` to the memory engine and the switchboard mirror),
-  so nothing terminal-specific is logged.
+  and the terminal also logs its own lines (see Debugging).
 
 ## What an avatar sees
 
@@ -77,6 +77,49 @@ characters.
   places another way (`> file`, `mv`, `sed -i`, a Python script). Read-only places can't be changed at all: they are
   mounted `:ro` in the container as well as `read` in Mirage.
 - The first container start takes about 15 s (it installs Mirage), a restart about 3 s.
+
+## Debugging
+
+Every terminal log line has `component: terminal` and a message starting `Terminal: `, so the central diagnostics store
+has the whole story ([diagnostics-for-agents.md](diagnostics-for-agents.md)):
+
+- `snapshot?component=terminal` for everything recent; `snapshot?problems=true&component=terminal` for warnings and
+  errors only. Through the MCP adapter, `diagnostics_snapshot` with `component: "terminal"`.
+- Each command is one line (`avatarId`, `command` cut at 200 characters, `durationMs`, `isError`, `outputChars`,
+  `outcome`). **What the command printed is under `output`** (the first 2000 characters), which is content: it is
+  stored only while content capture is on in the Recording panel.
+
+| Message | Level | Meaning |
+| --- | --- | --- |
+| `Terminal: start requested` | info | A start began (`url`, `platform`, `places`). |
+| `Terminal: container reused` | info | A daemon with the same places was already running. |
+| `Terminal: launching the container` | info | `start.ps1` was started; `reason` is `not running` or `places changed`, with its `script`, `logFile` and `errorLogFile`. |
+| `Terminal: daemon answered` | info | The daemon came up; `waitedMs` is how long it took. |
+| `Terminal: workspace ready` | info | The workspace exists; `replaced` (an old one was deleted first) and `started` (a stopped one was started). |
+| `Terminal: ready` | info | Start finished (`places`, `durationMs`). |
+| `Terminal: could not start` | error | Start failed: `message`, and `status` and `code` when Mirage answered with an error. The tool says the terminal is not available. |
+| `Terminal: restarting after the daemon stopped answering` | warn | A call found the daemon gone (or an earlier start had failed); `cause` says why. |
+| `Terminal: command ran` | info | Mirage ran the line. `outcome: ran`. |
+| `Terminal: command returned an error` | warn | Mirage ran it and reported an error (`outcome: error`). |
+| `Terminal: command held for approval` | info | Mirage held a delete or push (`outcome: ask`, with `askId` and `reason`); a card is waiting. |
+| `Terminal: command failed` | warn | The call threw (`outcome: failed`, `message`, and `status`/`code` from Mirage). |
+| `Terminal: command not run, the terminal is unavailable` | warn | `outcome: unavailable`; `message` has the reason. |
+| `Terminal: command refused, the avatar has no terminal` | warn | `outcome: refused`. |
+| `Terminal: ask not approved` | info | The card was declined or timed out (`askId`, `avatarId`, `decision`). |
+| `Terminal: unknown approval key refused` | warn | An approval key nobody issued; a model tried to approve by itself. |
+
+A command run again after Kevin approved it logs the same line as any run, with `approved: true` and the `askId`.
+
+The container has its own log: `wslc logs aiembodied-mirage` (Docker: `docker logs aiembodied-mirage`). The start script's
+output is `<userData>/logs/mirage.log` and `mirage.err.log`; the `launching the container` line gives their paths. The
+token is never logged.
+
+**Restart.** `ServerManager` stops the container when the app hibernates, suspends or quits, and the daemon can die. A
+call that fails because nothing answers at the daemon's address (not an HTTP error from Mirage), or finds the terminal
+not ready because an earlier start failed, runs the start again once, then retries the command once. Concurrent calls
+share that one restart. If it still fails the tool answers that the terminal is not available. An HTTP error from Mirage
+(a 404, a 500) never restarts anything. A start still running from app launch is not interrupted: calls meanwhile say
+the terminal is still starting.
 
 ## Not in phase 1
 

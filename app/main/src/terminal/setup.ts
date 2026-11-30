@@ -2,17 +2,16 @@ import type { SecretStore } from '../config/secret-store.js';
 import type { ApprovalBroker } from '../tools/approvals.js';
 import type { ToolRegistry } from '../tools/tool-registry.js';
 import type { TerminalConfig } from '../shared/terminal/types.js';
+import { terminalLog, type TerminalLogger } from './log.js';
 import { TerminalService } from './terminal-service.js';
 import { createTerminalTool } from './tool.js';
-
-type Logger = ConstructorParameters<typeof TerminalService>[0]['logger'];
 
 export interface StartTerminalDeps {
   config: { getTerminal(): TerminalConfig };
   secretStore: SecretStore;
   userDataPath: string;
   repoRoot: string;
-  logger: Logger;
+  logger: TerminalLogger;
   registry: Pick<ToolRegistry, 'register'>;
   approvals: ApprovalBroker;
 }
@@ -24,7 +23,7 @@ export interface StartTerminalDeps {
  */
 export function startTerminal(deps: StartTerminalDeps): void {
   if (!deps.config.getTerminal().enabled) {
-    deps.logger.info('Terminal is off.');
+    terminalLog(deps.logger, 'info', 'off');
     return;
   }
   const service = new TerminalService({
@@ -39,6 +38,7 @@ export function startTerminal(deps: StartTerminalDeps): void {
       config: () => deps.config.getTerminal(),
       client: () => service.client(),
       unavailableReason: () => service.unavailableReason(),
+      recover: (cause) => service.recover(cause),
       approvals: deps.approvals,
       logger: deps.logger,
     }),

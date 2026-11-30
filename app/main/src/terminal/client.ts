@@ -7,10 +7,37 @@ class MirageError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    /** The error code in Mirage's answer body, when it sent one. */
+    readonly code?: string,
+    /** The connection failed (refused, reset): the daemon is gone, as against slow or answering with an error. */
+    readonly unreachable = false,
   ) {
     super(message);
     this.name = 'MirageError';
   }
+}
+
+/** True when a call failed because nothing answered at the daemon's address. */
+export function isDaemonUnreachable(error: unknown): boolean {
+  return error instanceof MirageError && error.unreachable;
+}
+
+/** The HTTP status and Mirage's error code of a failed call, for the logs. */
+export function mirageErrorFields(error: unknown): { status?: number; code?: string } {
+  return error instanceof MirageError
+    ? {
+        ...(error.status === undefined ? {} : { status: error.status }),
+        ...(error.code === undefined ? {} : { code: error.code }),
+      }
+    : {};
+}
+
+/** What `createOrReplaceWorkspace` had to do. */
+export interface WorkspaceOutcome {
+  /** An old workspace with another config was deleted first. */
+  replaced: boolean;
+  /** A stopped workspace was started. */
+  started: boolean;
 }
 
 export interface ShellReply {
@@ -53,10 +80,11 @@ export class MirageClient {
    * Make the workspace exist with this config and be running. An identical one is kept; one
    * with a different config is deleted and created again (its sessions go with it).
    */
-  async createOrReplaceWorkspace(id: string, config: unknown): Promise<void> {
+  async createOrReplaceWorkspace(id: string, config: unknown): Promise<WorkspaceOutcome> {
     const create = () =>
       this.request('POST', '/v1/workspaces', { id, config }, 'create the workspace', [409]);
-    if ((await create()).status === 409) {
+    const replaced = (await create()).status === 409;
+    if (replaced) {
       await this.request(
         'DELETE',
         `/v1/workspaces/${encodeURIComponent(id)}`,
@@ -71,7 +99,8 @@ export class MirageClient {
       undefined,
       'read the workspace',
     );
-    if (isStopped(await detail.json())) {
+    const started = isStopped(await detail.json());
+    if (started) {
       await this.request(
         'POST',
         `/v1/workspaces/${encodeURIComponent(id)}/start`,
@@ -79,6 +108,7 @@ export class MirageClient {
         'start the workspace',
       );
     }
+    return { replaced, started };
   }
 
   /** Create the session under the profile; one that already exists is left as it is. */
@@ -140,19 +170,35 @@ export class MirageClient {
     } catch (error) {
       throw new MirageError(
         `Could not ${what}: Mirage did not answer (${error instanceof Error ? error.message : String(error)}).`,
+        undefined,
+        undefined,
+        !(error instanceof DOMException && error.name === 'TimeoutError'),
       );
     }
     if (response.ok || tolerate.includes(response.status)) return response;
-    const detail = (await response.text()).slice(0, 300);
+    const text = await response.text();
     throw new MirageError(
-      `Could not ${what}: Mirage said ${response.status} ${detail}`,
+      `Could not ${what}: Mirage said ${response.status} ${text.slice(0, 300)}`,
       response.status,
+      errorCode(text),
     );
   }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function errorCode(body: string): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed)) return undefined;
+  const inner = isRecord(parsed.error) ? parsed.error : parsed;
+  return typeof inner.code === 'string' ? inner.code : undefined;
 }
 
 function isStopped(detail: unknown): boolean {

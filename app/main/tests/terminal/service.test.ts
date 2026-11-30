@@ -20,7 +20,7 @@ afterEach(async () => {
 function setup(platform: string, up: boolean[], afterwards = true) {
   const calls: string[] = [];
   const isUp = vi.fn(async () => up.shift() ?? afterwards);
-  const createOrReplaceWorkspace = vi.fn(async () => undefined);
+  const createOrReplaceWorkspace = vi.fn(async () => ({ replaced: false, started: false }));
   const client = { isUp, createOrReplaceWorkspace } as unknown as MirageClient;
   const makeClient = vi.fn((baseUrl: string, token: string) => {
     calls.push(`${baseUrl} ${token.length}`);
@@ -93,7 +93,7 @@ describe('TerminalService on Windows', () => {
     expect(service.client()).toBeNull();
     expect(service.unavailableReason()).toContain('did not answer');
     expect(logger.error).toHaveBeenCalledWith(
-      'Terminal could not start',
+      'Terminal: could not start',
       expect.objectContaining({ message: expect.stringContaining('did not answer') }),
     );
   });

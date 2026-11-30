@@ -7,22 +7,41 @@ import { randomUUID } from 'node:crypto';
 import type { ApprovalBroker, ApprovalOutcome } from '../tools/approvals.js';
 import type { RegisteredTool } from '../tools/tool-registry.js';
 import type { TerminalConfig } from '../shared/terminal/types.js';
+import { isDaemonUnreachable, mirageErrorFields } from './client.js';
+import { terminalLog, type TerminalLogger } from './log.js';
 import type { TerminalClient } from './terminal-service.js';
 import { profileFor, WORKSPACE_ID } from './workspace.js';
 
 const TERMINAL_TOOL_ID = 'terminal:terminal';
 const MAX_RESULT_CHARS = 16_000;
 const MAX_DESCRIBED_CHARS = 80;
+const MAX_LOGGED_COMMAND_CHARS = 200;
+const MAX_LOGGED_OUTPUT_CHARS = 2000;
 /** How Mirage words an ask in the output of a held line. */
 const ASK_PATTERN = /requires approval: (.*) \(ask ([0-9a-f]+)\)/;
 
-type Logger = { warn: (message: string, data?: Record<string, unknown>) => void };
+type Logger = Pick<TerminalLogger, 'info' | 'warn'>;
+type Outcome = 'ran' | 'error' | 'ask';
+
+/** What one run of a line came to, for the model (`text`) and for the log. */
+interface RunResult {
+  text: string;
+  outcome: Outcome;
+  /** What Mirage printed, before the tool cut it. */
+  output: string;
+  askId?: string;
+  reason?: string;
+}
+
+class TerminalUnavailableError extends Error {}
 
 export interface TerminalToolDeps {
   config: () => TerminalConfig;
   /** The running terminal, or null while it is not available. */
   client: () => TerminalClient | null;
   unavailableReason: () => string;
+  /** Start the terminal again; resolves to the client, or null when it is still not available. */
+  recover: (cause: string) => Promise<TerminalClient | null>;
   approvals: Pick<ApprovalBroker, 'request' | 'waitingMessage' | 'on'>;
   logger: Logger;
 }
@@ -40,6 +59,10 @@ function readString(params: unknown, key: string): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+function cut(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
 function clip(text: string): string {
   return text.length > MAX_RESULT_CHARS
     ? `${text.slice(0, MAX_RESULT_CHARS)}\n[Output cut: ${text.length - MAX_RESULT_CHARS} more characters. Print less, for example with head or grep.]`
@@ -54,18 +77,53 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
     deps.config().enabled &&
     deps.config().characters.some((character) => character.avatarId === avatarId);
 
-  const clientFor = (): TerminalClient => {
-    const client = deps.client();
-    if (!client) throw new Error(`The terminal is not available: ${deps.unavailableReason()}`);
-    return client;
-  };
+  const unavailable = (reason: string): TerminalUnavailableError =>
+    new TerminalUnavailableError(`The terminal is not available: ${reason}`);
+
+  /**
+   * Run `work` with the terminal's client. When the terminal is not ready (an earlier start
+   * failed) or the daemon stopped answering, start it again once and retry once.
+   */
+  async function withClient<T>(work: (client: TerminalClient) => Promise<T>): Promise<T> {
+    let client = deps.client();
+    if (!client) {
+      client = await deps.recover(deps.unavailableReason());
+      if (!client) throw unavailable(deps.unavailableReason());
+    }
+    try {
+      return await work(client);
+    } catch (error) {
+      if (!isDaemonUnreachable(error)) throw error;
+      const cause = error instanceof Error ? error.message : String(error);
+      // A concurrent call may have restarted it already.
+      const fresh = deps.client() !== client ? deps.client() : await deps.recover(cause);
+      if (!fresh) throw unavailable(deps.unavailableReason());
+      try {
+        return await work(fresh);
+      } catch (retryError) {
+        if (isDaemonUnreachable(retryError))
+          throw unavailable(retryError instanceof Error ? retryError.message : String(retryError));
+        throw retryError;
+      }
+    }
+  }
 
   /** Run a line; one that Mirage holds back becomes a pending approval. */
-  async function run(client: TerminalClient, avatarId: string, command: string): Promise<string> {
+  async function run(
+    client: TerminalClient,
+    avatarId: string,
+    command: string,
+  ): Promise<RunResult> {
     await client.ensureSession(WORKSPACE_ID, avatarId, profileFor(avatarId));
     const reply = await client.shell(WORKSPACE_ID, avatarId, command);
     const ask = ASK_PATTERN.exec(reply.text);
-    if (!ask) return clip(reply.text.trim() ? reply.text : '(no output)');
+    if (!ask) {
+      return {
+        text: clip(reply.text.trim() ? reply.text : '(no output)'),
+        outcome: reply.isError ? 'error' : 'ran',
+        output: reply.text,
+      };
+    }
     const [, reason, askId] = ask;
     // Running the same held line again is the same ask: one card.
     let key = [...held].find(([, line]) => line.askId === askId)?.[0];
@@ -78,16 +136,80 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
       { command, reason, approvalKey: key },
       avatarId,
     );
-    return deps.approvals.waitingMessage(approval);
+    return {
+      text: deps.approvals.waitingMessage(approval),
+      outcome: 'ask',
+      output: reply.text,
+      askId,
+      reason,
+    };
+  }
+
+  /** Run a line and log it: one line per run, whatever came of it. */
+  async function logged(
+    avatarId: string,
+    command: string,
+    extra: { askId: string; approved: true } | undefined,
+    work: () => Promise<RunResult>,
+  ): Promise<string> {
+    const startedAt = Date.now();
+    const fields = { avatarId, command: cut(command, MAX_LOGGED_COMMAND_CHARS), ...extra };
+    try {
+      const result = await work();
+      const { outcome } = result;
+      terminalLog(
+        deps.logger,
+        outcome === 'error' ? 'warn' : 'info',
+        outcome === 'ran'
+          ? 'command ran'
+          : outcome === 'ask'
+            ? 'command held for approval'
+            : 'command returned an error',
+        {
+          ...fields,
+          ...(result.askId === undefined ? {} : { askId: result.askId, reason: result.reason }),
+          outcome,
+          durationMs: Date.now() - startedAt,
+          isError: outcome !== 'ran',
+          outputChars: result.output.length,
+          output: result.output.slice(0, MAX_LOGGED_OUTPUT_CHARS),
+        },
+      );
+      return result.text;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const down = error instanceof TerminalUnavailableError;
+      terminalLog(
+        deps.logger,
+        'warn',
+        down ? 'command not run, the terminal is unavailable' : 'command failed',
+        {
+          ...fields,
+          outcome: down ? 'unavailable' : 'failed',
+          durationMs: Date.now() - startedAt,
+          isError: true,
+          outputChars: 0,
+          message,
+          ...mirageErrorFields(error),
+        },
+      );
+      throw error;
+    }
   }
 
   async function runApproved(key: string): Promise<string> {
     const line = held.get(key);
-    if (!line) throw new Error('That approval is not known.');
+    if (!line) {
+      terminalLog(deps.logger, 'warn', 'unknown approval key refused');
+      throw new Error('That approval is not known.');
+    }
     held.delete(key);
-    const client = clientFor();
-    await client.answerAsk(WORKSPACE_ID, line.askId, 'allow');
-    return run(client, line.avatarId, line.command);
+    return logged(line.avatarId, line.command, { askId: line.askId, approved: true }, () =>
+      withClient(async (client) => {
+        await client.answerAsk(WORKSPACE_ID, line.askId, 'allow');
+        return run(client, line.avatarId, line.command);
+      }),
+    );
   }
 
   const tool: RegisteredTool = {
@@ -118,8 +240,17 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
       const command = readString(params, 'command')?.trim();
       if (!command) throw new Error('The terminal needs a command to run.');
       const avatarId = context?.avatarId ?? 'echo';
-      if (!hasTerminal(avatarId)) throw new Error(`${avatarId} has no terminal.`);
-      return run(clientFor(), avatarId, command);
+      if (!hasTerminal(avatarId)) {
+        terminalLog(deps.logger, 'warn', 'command refused, the avatar has no terminal', {
+          avatarId,
+          command: cut(command, MAX_LOGGED_COMMAND_CHARS),
+          outcome: 'refused',
+        });
+        throw new Error(`${avatarId} has no terminal.`);
+      }
+      return logged(avatarId, command, undefined, () =>
+        withClient((client) => run(client, avatarId, command)),
+      );
     },
   };
 
@@ -129,17 +260,23 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
     const line = key === undefined ? undefined : held.get(key);
     if (key === undefined || !line) return;
     held.delete(key);
+    terminalLog(deps.logger, 'info', 'ask not approved', {
+      askId: line.askId,
+      avatarId: line.avatarId,
+      decision: outcome.decision,
+    });
     const client = deps.client();
     if (!client) {
-      deps.logger.warn('Terminal: could not deny a declined ask, the terminal is down', {
+      terminalLog(deps.logger, 'warn', 'could not deny a declined ask, the terminal is down', {
         askId: line.askId,
       });
       return;
     }
     client.answerAsk(WORKSPACE_ID, line.askId, 'deny').catch((error: unknown) =>
-      deps.logger.warn('Terminal: could not deny a declined ask', {
+      terminalLog(deps.logger, 'warn', 'could not deny a declined ask', {
         askId: line.askId,
         message: error instanceof Error ? error.message : String(error),
+        ...mirageErrorFields(error),
       }),
     );
   });
