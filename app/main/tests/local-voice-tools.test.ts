@@ -252,15 +252,27 @@ describe('LocalVoiceService tools', () => {
     const { service, chats, tts } = makeService([
       searchCall,
       searchCall,
+      searchCall,
+      searchCall,
       [{ content: 'Here is what I found.' }],
     ]);
 
     const result = await service.respond({ requestId: 'r1', text: 'Weather?' }, () => undefined);
 
     expect(result.text).toBe('Here is what I found.');
-    expect(chats).toHaveLength(3);
-    expect(chats[2]).not.toHaveProperty('tools');
-    expect(tts.filter((text) => text === 'Let me look that up.')).toHaveLength(2);
+    expect(chats).toHaveLength(5);
+    expect(chats[3]).toHaveProperty('tools');
+    expect(chats[4]).not.toHaveProperty('tools');
+    expect(tts.filter((text) => text === 'Let me look that up.')).toHaveLength(4);
+  });
+
+  it('says a short line when a turn that ran tools ends with no words', async () => {
+    const { service, tts } = makeService([searchCall, searchCall, [{ content: '' }]]);
+
+    const result = await service.respond({ requestId: 'r1', text: 'Weather?' }, () => undefined);
+
+    expect(result.text).toBe("That's as far as I got.");
+    expect(tts.at(-1)).toBe("That's as far as I got.");
   });
 
   it('answers a call to an unknown tool with an error instead of failing the turn', async () => {

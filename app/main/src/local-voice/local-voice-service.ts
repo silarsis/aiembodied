@@ -43,8 +43,13 @@ export const TOOL_GUIDANCE =
   'for anything current. Then answer from its results in your own words, without reading out links. ' +
   'If a tool returns an error, say briefly that you could not look it up, rather than guessing.';
 
-/** Model rounds per turn; the last one is offered no tools, so it has to answer. */
-const MAX_TOOL_ROUNDS = 3;
+/**
+ * Model rounds per turn; the last one is offered no tools, so it has to answer. Five leaves room for
+ * a few terminal commands in a row (look, write, check).
+ */
+const MAX_TOOL_ROUNDS = 5;
+/** Spoken when a turn that ran tools ends with no words, so the turn does not end in silence. */
+const SILENT_AFTER_TOOLS_LINE = "That's as far as I got.";
 const MAX_TOOL_RESULT_CHARS = 4000;
 /** Characters of a tool call's arguments written to the log. */
 const TOOL_LOG_ARGS_CHARS = 300;
@@ -604,6 +609,7 @@ export class LocalVoiceService {
     };
 
     let cancelled = false;
+    let ranTools = false;
     // The model ran away in a loop ("2-2-2-2..."): the stream was stopped and a short line spoken instead.
     let runaway = false;
     try {
@@ -651,6 +657,7 @@ export class LocalVoiceService {
         if (calls.length === 0) {
           break;
         }
+        ranTools = true;
 
         // Say something while the tools run, unless the model already did.
         if (!text) {
@@ -684,6 +691,14 @@ export class LocalVoiceService {
           signal.throwIfAborted();
           messages.push({ role: 'tool', tool_call_id: call.id, content });
         }
+      }
+      if (ranTools && !reply && !signal.aborted) {
+        this.logger?.warn('Local voice: reply was empty after tool calls', {
+          requestId,
+          avatarId: this.avatarId,
+        });
+        speak(SILENT_AFTER_TOOLS_LINE);
+        reply = SILENT_AFTER_TOOLS_LINE;
       }
       await speaking;
     } catch (error) {
