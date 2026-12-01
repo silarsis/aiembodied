@@ -58,6 +58,7 @@ runTests('tests/run-dev-*.test.ts', 'Run Dev');
 runTests('tests/local-llm*.test.ts', 'Local LLM');
 runTests('tests/local-vision*.test.ts', 'Local Vision');
 runTests('tests/push-to-talk.test.ts', 'Push To Talk');
+runTests('tests/remote-say.test.ts', 'Remote Say');
 runTests('tests/tool-registry.test.ts', 'Tool Registry');
 runTests('tests/mcp/*.test.ts', 'MCP');
 runTests('tests/pose-*.test.ts', 'Pose Generation');

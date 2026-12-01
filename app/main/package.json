@@ -17,7 +17,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@opentelemetry/api": "1.9.0",
-    "@opentelemetry/context-async-hooks": "2.12.0",
+    "@opentelemetry/context-async-hooks": "3.1.1",
     "@opentelemetry/core": "2.12.0",
     "@opentelemetry/sdk-trace-base": "2.12.0",
     "@picovoice/pvrecorder-node": "^1.2.9",
@@ -28,7 +28,7 @@
     "better-sqlite3": "^13.2.0",
     "debug": "^4.4.3",
     "dotenv": "^18.0.10",
-    "electron": "^45.2.3",
+    "electron": "^45.5.0",
     "keytar": "^7.9.0",
     "onnxruntime-node": "^1.31.1",
     "openai": "^7.64.0",

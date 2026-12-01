@@ -286,23 +286,22 @@ listenForPreloadLogs((channel, listener) => ipcMain.on(channel, listener), logge
 
 const diagnostics = createAppDiagnostics({ logger });
 let mainWindow: BrowserWindow | null = null;
+/** Send to the main window if it is open; false when there is none. */
+function sendToMainWindow(channel: string, payload?: unknown): boolean {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  mainWindow.webContents.send(channel, payload);
+  return true;
+}
 const wakeWordListening = new WakeWordListeningController(startWakeWordService);
 let wakeWordTrainer: WakeWordTrainer | null = null;
 const pushToTalk = new PushToTalkShortcut({
   globalShortcut,
-  onPress: () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('talk:trigger', {
-        source: 'shortcut',
-        timestamp: Date.now(),
-      } satisfies TalkTriggerEvent);
-    }
-  },
-  onStatus: (status) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('talk:shortcut-status', status);
-    }
-  },
+  onPress: () =>
+    sendToMainWindow('talk:trigger', {
+      source: 'shortcut',
+      timestamp: Date.now(),
+    } satisfies TalkTriggerEvent),
+  onStatus: (status) => sendToMainWindow('talk:shortcut-status', status),
   logger: {
     info: (message: string, meta?: unknown) => logger.info(message, meta),
     warn: (message: string, meta?: unknown) => logger.warn(message, meta),
@@ -856,9 +855,7 @@ function startWakeWordService(wakeWord: WakeWordConfig): WakeWordService {
     },
     onPeak: (event) => {
       if (!wakeWordListening.enabled) return;
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('wake-word:peak', event);
-      }
+      sendToMainWindow('wake-word:peak', event);
     },
   });
 }
@@ -1580,7 +1577,16 @@ function registerIpcHandlers(
     useLocalLlm: (id, settings) => useLocalLlm(manager, id, settings),
     applyProviderSettings: applySettings,
   });
-  registerTalkIpc({ handle: handleIpc, pushToTalk });
+  registerTalkIpc({
+    handle: handleIpc,
+    pushToTalk,
+    remoteSay: {
+      bus: switchboardBus,
+      placeId: placeManager?.localPlaceId() ?? HOME_PLACE_ID,
+      send: sendToMainWindow,
+      logger,
+    },
+  });
   registerWakeWordIpc({
     handle: handleIpc,
     manager,
@@ -2813,11 +2819,7 @@ app.whenReady().then(async () => {
     scriptsDirectory: resolveWakeWordTrainerDirectory(),
     distro: process.env.WAKE_WORD_TRAINER_DISTRO,
     logger,
-    onStatus: (status) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('wake-word:training-status', status);
-      }
-    },
+    onStatus: (status) => sendToMainWindow('wake-word:training-status', status),
   });
   void wakeWordTrainer.resume().catch((error: unknown) => {
     logger.warn('Failed to check for a wake word training run', {
@@ -2882,17 +2884,11 @@ app.whenReady().then(async () => {
   });
 
   if (conversationManager) {
-    const sessionListener = (session: ConversationSession) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('conversation:session-started', session);
-      }
-    };
+    const sessionListener = (session: ConversationSession) =>
+      sendToMainWindow('conversation:session-started', session);
 
-    const messageListener = (message: ConversationMessage) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('conversation:message-appended', message);
-      }
-    };
+    const messageListener = (message: ConversationMessage) =>
+      sendToMainWindow('conversation:message-appended', message);
 
     conversationManager.on('session-started', sessionListener);
     conversationManager.on('message-appended', messageListener);

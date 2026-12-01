@@ -300,6 +300,7 @@ const UNAVAILABLE = [
   'wake-word:peak',
   'wake-word:train',
   'wake-word:training-status',
+  'talk:say',
   'talk:shortcut-status',
   'talk:trigger',
   'camera:emit-detection',

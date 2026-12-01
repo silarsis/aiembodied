@@ -7,6 +7,9 @@ Python services' records and the Switchboard journal, all in one place. The desi
 The tap is read-only and runs on the main app's PC (bija) only. It answers on loopback, so the agent must run on
 that PC too. A cloud agent cannot reach it; use the raw files at the end of this page through a folder on bija.
 
+To make something happen first (say a line to the avatars as if Kevin typed it), see
+[Talking to the avatars as an agent](./talking-to-avatars-for-agents.md).
+
 ## 1. Turn the tap on
 
 1. In the app open Status and diagnostics, then Activity & Diagnostics → Recording → Agent observation access.

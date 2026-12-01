@@ -25,7 +25,8 @@ import { ModelsDialog } from './settings/models-dialog.js';
 import type { UseId } from '../../main/src/shared/config/model-routing.js';
 import type { PushToTalkStatus } from '../../main/src/shared/talk/types.js';
 import { isTalkTapTarget } from './talk/tap-to-talk.js';
-import { opensTypedPrompt, TypedPrompt } from './talk/type-to-talk.js';
+import { TypedPrompt, useTypedPromptKey } from './talk/type-to-talk.js';
+import { useRemoteSay } from './talk/use-remote-say.js';
 import {
   VrmAvatarRenderer,
   type VrmRendererStatus,
@@ -3021,16 +3022,8 @@ export default function App() {
     },
     [realtimeClient, sendTypedMessage, setListeningEnabled],
   );
-  useEffect(() => {
-    if (isSatellite || typedPromptOpen) return undefined;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (!opensTypedPrompt(event)) return;
-      event.preventDefault();
-      setTypedPromptOpen(true);
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isSatellite, typedPromptOpen]);
+  useTypedPromptKey(!isSatellite && !typedPromptOpen, setTypedPromptOpen);
+  useRemoteSay(isSatellite ? undefined : resolveApi()?.talk, sendPromptLine);
   const closeTypedPrompt = useCallback(() => setTypedPromptOpen(false), []);
 
   useEffect(() => {

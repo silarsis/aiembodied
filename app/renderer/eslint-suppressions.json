@@ -1,7 +1,7 @@
 {
   "src/App.tsx": {
     "no-restricted-syntax": {
-      "count": 67
+      "count": 66
     }
   },
   "src/avatar/avatar-configurator.tsx": {
