@@ -184,6 +184,9 @@ is a per-character toggle, like places (`TerminalCharacter.systems`).
   resolves them when the workspace is created and uses the value for the avatar. No profile has an `env` (a test
   checks this), and `OP_*` is hidden in every profile. If a pointer can't be resolved (bad token, missing item),
   the create fails and the terminal is `unavailable` with Mirage's masked message (`... cannot fetch from op`).
+- **Output backstop.** Mirage's `gh auth status` masks only the tail of a fine-grained token, so its `github_pat_<id>`
+  prefix reached Echo on bija. The tool replaces anything shaped like a GitHub, 1Password service account or Google
+  OAuth token with `[credential hidden]` before the output reaches the model or the log.
 - **What is mounted.** Only while the token is set and some character has the system: each repo is a read-only
   `vfs: github` mount at its `mountPath` (`/repos/<repo>`), and `gh` is installed in-process (`clis.gh`, `machine:
   in_process`). With two github systems the first one's token drives `gh` (one `gh` for now); repos of both

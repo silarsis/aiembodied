@@ -168,6 +168,20 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
     }
   }
 
+  /**
+   * Credential shapes the terminal's tools could print: GitHub tokens (Mirage's `gh auth status`
+   * masks only the tail of a fine-grained one, leaving its id), 1Password service account tokens and
+   * Google OAuth tokens. Hidden before output reaches the model or the log, as a backstop to the
+   * pointer-only config.
+   */
+  const CREDENTIAL_PATTERN =
+    /\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]*\**|\bops_[A-Za-z0-9_-]+|\bya29\.[\w.-]+|\b1\/\/[\w-]{20,}/g;
+  const HIDDEN_CREDENTIAL = '[credential hidden]';
+
+  function hideCredentials(text: string): string {
+    return text.replace(CREDENTIAL_PATTERN, HIDDEN_CREDENTIAL);
+  }
+
   /** Run a line; one that Mirage holds back becomes a pending approval. */
   async function run(
     client: TerminalClient,
@@ -189,7 +203,8 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
       if (sessions.get(avatarId) === session) sessions.delete(avatarId);
       throw error;
     }
-    const reply = await client.shell(WORKSPACE_ID, avatarId, command);
+    const raw = await client.shell(WORKSPACE_ID, avatarId, command);
+    const reply = { ...raw, text: hideCredentials(raw.text) };
     const ask = ASK_PATTERN.exec(reply.text);
     if (!ask) {
       return {

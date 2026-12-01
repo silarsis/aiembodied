@@ -127,6 +127,27 @@ describe('the terminal tool', () => {
     expect(result.error).toContain('The terminal is not available: Docker is not running.');
   });
 
+  it('hides credentials in output before the model or the log sees them', async () => {
+    const status =
+      'github.com\n  ✓ Logged in to github.com account pippina-bot (Mirage configuration)\n' +
+      '  - Token: github_pat_11ABCDEFG0123456789abc_**********\n' +
+      'ghp_abcdefABCDEF0123456789abcdefABCDEF0123 ops_eyJhbGciOi-x_y ya29.a0Abc-def_1 1//0gAbcdefghijklmnopqrstuvwxyz\n';
+    const { registry, logger } = setup([{ text: status, isError: false }]);
+    const result = await registry.execute(
+      TERMINAL_TOOL_ID,
+      { command: 'gh auth status' },
+      { avatarId: 'echo' },
+    );
+    const logged = JSON.stringify(logger.info.mock.calls);
+    for (const secret of ['github_pat_11ABC', 'ghp_abc', 'ops_eyJ', 'ya29.a0', '1//0gAbc']) {
+      expect(JSON.stringify(result)).not.toContain(secret);
+      expect(logged).not.toContain(secret);
+    }
+    expect(result).toMatchObject({ success: true });
+    expect(JSON.stringify(result)).toContain('account pippina-bot');
+    expect(JSON.stringify(result)).toContain('[credential hidden]');
+  });
+
   it('cuts long output', async () => {
     const { registry } = setup([{ text: 'x'.repeat(20_000), isError: false }]);
     const result = await registry.execute(
