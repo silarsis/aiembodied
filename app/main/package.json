@@ -28,7 +28,7 @@
     "better-sqlite3": "^13.2.0",
     "debug": "^4.4.3",
     "dotenv": "^18.0.10",
-    "electron": "^45.2.3",
+    "electron": "^45.5.0",
     "keytar": "^7.9.0",
     "onnxruntime-node": "^1.31.1",
     "openai": "^7.64.0",
