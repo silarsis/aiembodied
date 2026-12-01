@@ -2,7 +2,12 @@
  * The Mirage workspace for a terminal config: one disk mount per place, a scratch folder in
  * memory, no network, and one profile per character (see docs/features/terminal.md).
  */
-import type { TerminalCharacter, TerminalConfig, TerminalPlace } from '../shared/terminal/types.js';
+import type {
+  TerminalCharacter,
+  TerminalConfig,
+  TerminalPlace,
+  TerminalPreset,
+} from '../shared/terminal/types.js';
 
 export const WORKSPACE_ID = 'aiembodied';
 /** The session of a character whose profile this is: `avatar-<id>`. */
@@ -29,22 +34,75 @@ function homeOf(character: TerminalCharacter, places: TerminalPlace[]): string {
   return home?.mountPath ?? SCRATCH;
 }
 
+const DELETE_ASK = { decision: 'ask', reason: "Deleting files needs Kevin's OK" };
+/** The commands a `look` character may run: they only read. */
+const READ_ONLY_COMMANDS = [
+  'ls',
+  'cat',
+  'head',
+  'tail',
+  'grep',
+  'find',
+  'wc',
+  'jq',
+  'sort',
+  'uniq',
+  'cut',
+  'tree',
+  'stat',
+  'file',
+  'diff',
+  'pwd',
+  'echo',
+  'date',
+];
+
+function commandsFor(preset: TerminalPreset): Record<string, unknown> {
+  if (preset === 'look') {
+    return {
+      '*': 'deny',
+      ...Object.fromEntries(READ_ONLY_COMMANDS.map((name) => [name, 'allow'])),
+    };
+  }
+  const commands: Record<string, unknown> = {
+    '*': 'allow',
+    rm: DELETE_ASK,
+    rmdir: DELETE_ASK,
+    unlink: DELETE_ASK,
+    // `find -exec rm` is judged as `rm`, but `find -delete` deletes with no `rm` on the line.
+    find: { '-delete': DELETE_ASK },
+    curl: 'deny',
+    wget: 'deny',
+  };
+  if (preset === 'helper') {
+    // Mirage has no git grammar yet, so push is an operand; git does not run at all today.
+    commands.git = { operands: { push: { decision: 'ask', reason: "Pushing needs Kevin's OK" } } };
+    commands.gh = { decision: 'ask', reason: "GitHub needs Kevin's OK" };
+  }
+  return commands;
+}
+
+function readOnlyMounts(
+  character: TerminalCharacter,
+  places: TerminalPlace[],
+): Record<string, { mode: 'read' }> {
+  const own = new Set(character.places);
+  return Object.fromEntries(
+    places
+      .filter((place) => own.has(place.name) && !place.readOnly)
+      .map((place) => [place.mountPath, { mode: 'read' }]),
+  );
+}
+
 function profileOf(character: TerminalCharacter, places: TerminalPlace[]): Record<string, unknown> {
   const own = new Set(character.places);
   return {
     cwd: homeOf(character, places),
     paths: { hide: places.filter((place) => !own.has(place.name)).map((place) => place.mountPath) },
-    commands: {
-      '*': 'allow',
-      rm: { decision: 'ask', reason: "Deleting files needs Kevin's OK" },
-      rmdir: { decision: 'ask', reason: "Deleting files needs Kevin's OK" },
-      unlink: { decision: 'ask', reason: "Deleting files needs Kevin's OK" },
-      // Mirage has no git grammar yet, so push is an operand; git does not run at all today.
-      git: { operands: { push: { decision: 'ask', reason: "Pushing needs Kevin's OK" } } },
-      gh: { decision: 'ask', reason: "GitHub needs Kevin's OK" },
-      curl: 'deny',
-      wget: 'deny',
-    },
+    commands: commandsFor(character.preset),
+    // The command list alone doesn't make `look` read-only: `>` redirection, `sort -o` and
+    // `find -delete` write through a writable mount, so the profile weakens the mounts to read.
+    ...(character.preset === 'look' ? { mounts: readOnlyMounts(character, places) } : {}),
     vars: { hide: ['MIRAGE_*'] },
     processes: { max: 8 },
   };

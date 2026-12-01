@@ -38,4 +38,90 @@ describe('buildWorkspace', () => {
     expect(workspace.profile).toBe('nobody');
     expect(workspace.profiles.nobody.commands).toEqual({ '*': 'deny' });
   });
+
+  describe('presets', () => {
+    const commandsOf = (preset: 'look' | 'helper' | 'trusted'): Record<string, unknown> => {
+      const config = {
+        ...FIXED_CONFIG,
+        characters: [{ avatarId: 'x', preset, places: ['shared'] }],
+      };
+      const { profiles } = buildWorkspace(config) as {
+        profiles: Record<string, { commands: Record<string, unknown> }>;
+      };
+      return profiles['avatar-x'].commands;
+    };
+
+    it('look allows only the read-only commands', () => {
+      const commands = commandsOf('look');
+      expect(commands['*']).toBe('deny');
+      expect(Object.keys(commands).filter((name) => commands[name] === 'allow')).toEqual([
+        'ls',
+        'cat',
+        'head',
+        'tail',
+        'grep',
+        'find',
+        'wc',
+        'jq',
+        'sort',
+        'uniq',
+        'cut',
+        'tree',
+        'stat',
+        'file',
+        'diff',
+        'pwd',
+        'echo',
+        'date',
+      ]);
+      expect(Object.keys(commands)).toHaveLength(19);
+    });
+
+    it('look weakens the writable places it can see to read-only mounts', () => {
+      const config = {
+        ...FIXED_CONFIG,
+        characters: [
+          { avatarId: 'x', preset: 'look' as const, places: ['home-echo', 'repo-docs'] },
+        ],
+      };
+      const { profiles } = buildWorkspace(config) as {
+        profiles: Record<string, { mounts?: unknown }>;
+      };
+      expect(profiles['avatar-x'].mounts).toEqual({ '/home/echo': { mode: 'read' } });
+      const other = buildWorkspace(FIXED_CONFIG) as {
+        profiles: Record<string, { mounts?: unknown }>;
+      };
+      expect(other.profiles['avatar-echo'].mounts).toBeUndefined();
+    });
+
+    it('helper asks before deleting, pushing and GitHub, and has no network tools', () => {
+      const commands = commandsOf('helper');
+      expect(commands['*']).toBe('allow');
+      for (const name of ['rm', 'rmdir', 'unlink', 'gh']) {
+        expect(commands[name]).toMatchObject({ decision: 'ask' });
+      }
+      expect(commands.git).toEqual({
+        operands: { push: { decision: 'ask', reason: "Pushing needs Kevin's OK" } },
+      });
+      expect(commands.curl).toBe('deny');
+      expect(commands.wget).toBe('deny');
+    });
+
+    it('trusted asks only before deleting', () => {
+      const commands = commandsOf('trusted');
+      expect(commands['*']).toBe('allow');
+      expect(Object.keys(commands).sort()).toEqual([
+        '*',
+        'curl',
+        'find',
+        'rm',
+        'rmdir',
+        'unlink',
+        'wget',
+      ]);
+      expect(commands.find).toEqual({ '-delete': expect.objectContaining({ decision: 'ask' }) });
+      expect(commands.rm).toMatchObject({ decision: 'ask' });
+      expect(commands.curl).toBe('deny');
+    });
+  });
 });

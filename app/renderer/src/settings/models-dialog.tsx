@@ -20,9 +20,12 @@ import type {
   ModelRole,
   ServerProbe,
 } from '../../../main/src/shared/config/model-server-probe-types.js';
+import type { TerminalBridge } from '../../../main/src/shared/terminal/bridge-types.js';
 import type { CodingBridge } from '../../../main/src/shared/coding/bridge-types.js';
 import type { ModelsBridge } from '../preload-api.js';
 import { CodingSettings } from './coding-settings.js';
+import { RailItem, StatusDot, type RailStatus } from './rail-item.js';
+import { TerminalSettings } from './terminal-settings.js';
 import { ModelDownloads } from './model-downloads.js';
 import { MODEL_USES } from './model-uses.js';
 import { ThinkingDownloads } from './thinking-downloads.js';
@@ -146,6 +149,7 @@ function modelLabel(use: UseId, type: ServerType): string {
 type Page =
   | { kind: 'use'; use: UseId }
   | { kind: 'coding' }
+  | { kind: 'terminal' }
   | { kind: 'engine' }
   | { kind: 'servers' }
   | { kind: 'server'; id: string };
@@ -174,6 +178,8 @@ export interface ModelsDialogProps {
   avatarApi?: AvatarBridge;
   /** The Coding page's settings (workspaces, runner, coder model file). Without it the page shows the model only. */
   codingApi?: CodingBridge;
+  /** The Terminal page (places and characters of the avatars' terminal). */
+  terminalApi?: TerminalBridge;
   engine?: EngineControls;
   onClose(): void;
   /** Called after any change, so the app can reload what depends on it (such as the OpenAI key). */
@@ -197,6 +203,7 @@ export function ModelsDialog({
   api,
   avatarApi,
   codingApi,
+  terminalApi,
   engine,
   onClose,
   onChanged,
@@ -355,6 +362,14 @@ export function ModelsDialog({
         </div>
       ))}
       <span className="modelsDialog__group">Setup</span>
+      {terminalApi ? (
+        <RailItem
+          current={page.kind === 'terminal'}
+          onClick={() => setPage({ kind: 'terminal' })}
+          label="Terminal"
+          status="none"
+        />
+      ) : null}
       <RailItem
         current={page.kind === 'servers' || page.kind === 'server'}
         onClick={() => setPage({ kind: 'servers' })}
@@ -406,6 +421,8 @@ export function ModelsDialog({
         </div>
       </section>
     );
+  } else if (page.kind === 'terminal' && terminalApi) {
+    main = <TerminalSettings api={terminalApi} />;
   } else if (view && page.kind === 'coding') {
     const runners = view.servers.filter((server) => server.type === 'coder');
     main = (
@@ -691,61 +708,11 @@ function Heading({
   );
 }
 
-function StatusDot({ probe }: { probe?: ServerProbe | 'checking' }) {
-  const state = !probe ? 'unknown' : probe === 'checking' ? 'checking' : probe.status;
-  const label =
-    state === 'up'
-      ? 'Running'
-      : state === 'down'
-        ? 'Not reachable'
-        : state === 'needs-key'
-          ? 'Needs a key'
-          : state === 'error'
-            ? 'Not ready'
-            : state === 'checking'
-              ? 'Checking'
-              : 'Not checked';
-  return (
-    <span className={`modelsDialog__dot is-${state}`} title={label} aria-label={label} role="img" />
-  );
-}
-
 function statusText(probe?: ServerProbe | 'checking'): string {
   if (!probe) return 'Not checked yet';
   if (probe === 'checking') return 'Checking…';
   if (probe.status === 'up') return probe.queue ? `Running · ${probe.queue} in queue` : 'Running';
   return probe.message ?? (probe.status === 'down' ? 'Not reachable' : 'Not ready');
-}
-
-/** A rail entry's dot: its server's status, 'off' for a use with no server, 'none' for no dot. */
-type RailStatus = ServerProbe | 'checking' | 'off' | 'none' | undefined;
-
-function RailItem({
-  current,
-  onClick,
-  label,
-  chip,
-  status,
-}: {
-  current: boolean;
-  onClick(): void;
-  label: string;
-  chip?: string;
-  status?: RailStatus;
-}) {
-  return (
-    <button type="button" className="modelsDialog__item" aria-current={current} onClick={onClick}>
-      {status === 'none' ? (
-        <span className="modelsDialog__dot is-none" aria-hidden="true" />
-      ) : status === 'off' ? (
-        <span className="modelsDialog__dot is-off" title="Off" aria-label="Off" role="img" />
-      ) : (
-        <StatusDot probe={status} />
-      )}
-      <span>{label}</span>
-      {chip ? <small>{chip}</small> : null}
-    </button>
-  );
 }
 
 function ServerRow({

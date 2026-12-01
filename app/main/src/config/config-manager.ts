@@ -417,6 +417,23 @@ export class ConfigManager {
     return terminalForcedOff(this.env) ? { ...terminal, enabled: false } : terminal;
   }
 
+  /** Save new terminal settings. TERMINAL_ENABLED=0 still wins when they are read back. */
+  async setTerminal(next: unknown): Promise<TerminalConfig> {
+    const terminal = sanitizeTerminalConfig(next);
+    if (!terminal) throw new Error('Those terminal settings could not be saved.');
+    this.storedTerminal = terminal;
+    if (this.preferencesStore) {
+      const saved = await this.preferencesStore.load();
+      await this.preferencesStore.save({ ...saved, terminal });
+    }
+    this.logger.info('Terminal settings updated.', {
+      enabled: terminal.enabled,
+      places: terminal.places.length,
+      characters: terminal.characters.length,
+    });
+    return this.getTerminal();
+  }
+
   /** Save new coding settings; an unknown runner falls back to the built-in one. */
   async setCoding(next: unknown): Promise<CodingConfig> {
     const config = this.getConfig();

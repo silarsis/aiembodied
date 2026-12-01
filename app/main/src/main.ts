@@ -2585,16 +2585,6 @@ app.whenReady().then(async () => {
   }
 
   const appConfig = manager.getConfig();
-  if (toolRegistry && approvalBroker)
-    startTerminal({
-      config: manager,
-      secretStore,
-      userDataPath: app.getPath('userData'),
-      repoRoot: path.resolve(__dirname, '../../..'),
-      logger,
-      registry: toolRegistry,
-      approvals: approvalBroker,
-    });
   const comfyPool = new ComfyUIPool({
     routing: () => manager.getConfig().models,
     logDirectory: path.join(app.getPath('userData'), 'logs'),
@@ -2836,6 +2826,20 @@ app.whenReady().then(async () => {
       avatarAnimationService,
       avatarPoseService,
     );
+    if (toolRegistry && approvalBroker)
+      startTerminal({
+        config: manager,
+        secretStore,
+        userDataPath: app.getPath('userData'),
+        documentsPath: app.getPath('documents'),
+        repoRoot: path.resolve(__dirname, '../../..'),
+        logger,
+        registry: toolRegistry,
+        approvals: approvalBroker,
+        handle: handleIpc,
+        avatars: () => avatarRegistry?.list() ?? [],
+        diagnostics: diagnosticsRuntime?.service ?? null,
+      });
     if (memoryStore) {
       const store = memoryStore;
       registerMemoryEngineIpc({

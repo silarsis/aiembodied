@@ -130,6 +130,25 @@ describe('the terminal tool', () => {
     expect(broker.list()).toHaveLength(1);
   });
 
+  it('asks once when a differently worded line gets the same ask, and runs the first line', async () => {
+    const { registry, broker, client } = setup([
+      { text: ASK, isError: true },
+      { text: ASK, isError: true },
+      { text: '', isError: false },
+    ]);
+    await registry.execute(TERMINAL_TOOL_ID, { command: 'rm /shared/a.txt' }, { avatarId: 'echo' });
+    const second = await registry.execute(
+      TERMINAL_TOOL_ID,
+      { command: 'rm /shared/a.txt && echo deleted' },
+      { avatarId: 'echo' },
+    );
+    expect(String(second.data)).toContain('Waiting for Kevin to approve on the screen');
+    const pending = broker.list();
+    expect(pending).toHaveLength(1);
+    await broker.approve(pending[0].id, 'card');
+    expect(client.shell).toHaveBeenLastCalledWith('aiembodied', 'echo', 'rm /shared/a.txt');
+  });
+
   it('denies the ask when Kevin declines, and the line can no longer be approved', async () => {
     const { registry, broker, client } = setup([{ text: ASK, isError: true }]);
     await registry.execute(TERMINAL_TOOL_ID, { command: 'rm /shared/a.txt' }, { avatarId: 'echo' });

@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { ApprovalBroker, ApprovalOutcome } from '../tools/approvals.js';
 import type { RegisteredTool } from '../tools/tool-registry.js';
 import type { TerminalConfig } from '../shared/terminal/types.js';
+import type { PendingApproval } from '../shared/tools/approvals-types.js';
 import { isDaemonUnreachable, mirageErrorFields } from './client.js';
 import { terminalLog, type TerminalLogger } from './log.js';
 import type { TerminalClient } from './terminal-service.js';
@@ -68,6 +69,8 @@ interface HeldLine {
   avatarId: string;
   command: string;
   reason: string;
+  /** The card already showing for this ask. */
+  approval: PendingApproval;
 }
 
 function readString(params: unknown, key: string): string | undefined {
@@ -142,17 +145,18 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
       };
     }
     const [, reason, askId] = ask;
-    // Running the same held line again is the same ask: one card.
-    let key = [...held].find(([, line]) => line.askId === askId)?.[0];
-    if (!key) {
-      key = randomUUID();
-      held.set(key, { askId, avatarId, command, reason });
+    // Mirage gives a line that touches the same paths the same ask, even when the line is worded
+    // differently: one card per ask, and approving it runs the line that first asked.
+    let approval = [...held.values()].find((line) => line.askId === askId)?.approval;
+    if (!approval) {
+      const key = randomUUID();
+      approval = await deps.approvals.request(
+        tool,
+        { command, reason, approvalKey: key },
+        avatarId,
+      );
+      held.set(key, { askId, avatarId, command, reason, approval });
     }
-    const approval = await deps.approvals.request(
-      tool,
-      { command, reason, approvalKey: key },
-      avatarId,
-    );
     return {
       text: deps.approvals.waitingMessage(approval),
       outcome: 'ask',
