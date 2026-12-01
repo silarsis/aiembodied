@@ -77,8 +77,8 @@ export class MirageClient {
   }
 
   /**
-   * Make the workspace exist with this config and be running. An identical one is kept; one
-   * with a different config is deleted and created again (its sessions go with it).
+   * Make the workspace exist with this config and be running. One that already exists is deleted
+   * and created again with this config (its sessions go with it), so saved settings always apply.
    */
   async createOrReplaceWorkspace(id: string, config: unknown): Promise<WorkspaceOutcome> {
     const create = () =>

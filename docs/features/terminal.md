@@ -35,7 +35,7 @@ voice model ─ terminal tool ─► TerminalService ─► Mirage daemon (wslc 
   `/places/<name>/<last part of its mount path>`, because Mirage 0.1.0 lists a disk root's folder name beside the
   mount in `ls` of the parent (`ls /home` showed `echo home-echo`). It writes
   `<userData>/logs/mirage.pid`, so `ServerManager` stops the container when the app quits. Then it creates the
-  workspace: an identical one is kept, a different one is deleted and made again, a stopped one is started.
+  workspace: one that already exists is deleted and made again with the current settings, and a stopped one is started.
   Failing to start is logged and the tool says the terminal is not available.
 - Tool calls are recorded like any other tool call (`onToolResult` to the memory engine and the switchboard mirror),
   and the terminal also logs its own lines (see Debugging).
