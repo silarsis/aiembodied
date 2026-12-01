@@ -47,6 +47,24 @@ const NO_GITHUB = { decision: 'deny', reason: 'This character has no GitHub acce
  */
 const GITHUB_HOSTS = ['api.github.com', 'github.com'];
 /**
+ * What the gdrive mount reads from (mirage/core/google/constants.py): the token endpoint, the
+ * Drive API, and the Docs, Sheets and Slides APIs that render a Google document into JSON.
+ * Not the upload host: the mount only reads.
+ */
+const GDRIVE_HOSTS = [
+  'oauth2.googleapis.com',
+  'www.googleapis.com',
+  'docs.googleapis.com',
+  'sheets.googleapis.com',
+  'slides.googleapis.com',
+];
+const HOSTS: Record<TerminalSystem['kind'], string[]> = {
+  github: GITHUB_HOSTS,
+  gdrive: GDRIVE_HOSTS,
+};
+/** The Drive item's fields, as google_drive_consent.py saves them. */
+const GDRIVE_FIELDS = ['client_id', 'client_secret', 'refresh_token'] as const;
+/**
  * The gh commands that only read GitHub (Mirage's own list of leaves without `write`). Mirage's
  * policy tree can't address "writes", so every other leaf, including ones a later Mirage adds,
  * falls to the `*` rule of the gh node.
@@ -206,9 +224,19 @@ function readOnlyMounts(
   );
 }
 
-/** Where the daemon reads a system's credential: a pointer into the vault, never the value. */
-function pointerFor(vault: string, system: TerminalSystem): Record<string, string> {
-  return { from: 'op', ref: `op://${vault}/${system.item}`, key: system.field };
+/** Where the daemon reads a credential: a pointer into the vault, never the value. */
+function pointerFor(vault: string, item: string, key: string): Record<string, string> {
+  return { from: 'op', ref: `op://${vault}/${item}`, key };
+}
+
+/** The hosts the given systems need, without repeats. */
+function hostsOf(systems: TerminalSystem[]): string[] {
+  return [...new Set(systems.flatMap((system) => HOSTS[system.kind]))];
+}
+
+/** Where a system shows up in the terminal's file tree. */
+function mountPathsOf(system: TerminalSystem): string[] {
+  return system.kind === 'github' ? system.repos.map((repo) => repo.mountPath) : [system.mountPath];
 }
 
 function profileOf(
@@ -220,11 +248,13 @@ function profileOf(
   const own = new Set(character.places);
   const active = used.length > 0;
   const granted = new Set(character.systems);
-  const hasGithub = used.some((system) => granted.has(system.name));
-  const hiddenRepos = used
+  const ownSystems = used.filter((system) => granted.has(system.name));
+  const hasGithub = ownSystems.some((system) => system.kind === 'github');
+  const hiddenSystemPaths = used
     .filter((system) => !granted.has(system.name))
-    .flatMap((system) => system.repos.map((repo) => repo.mountPath));
-  const gh: GhRule = !active
+    .flatMap(mountPathsOf);
+  const hosts = hostsOf(ownSystems);
+  const gh: GhRule = !used.some((system) => system.kind === 'github')
     ? undefined
     : hasGithub
       ? ghRules(character.preset === 'look' ? GITHUB_READ_ONLY : GITHUB_ASK)
@@ -234,7 +264,7 @@ function profileOf(
     paths: {
       hide: [
         ...places.filter((place) => !own.has(place.name)).map((place) => place.mountPath),
-        ...hiddenRepos,
+        ...hiddenSystemPaths,
       ],
     },
     commands: commandsFor(character.preset, gh),
@@ -244,8 +274,8 @@ function profileOf(
     // The daemon holds the service account token in its environment while the vault is set up,
     // so a session must read OP_* as unset even when no system is in play.
     vars: { hide: ['MIRAGE_*', 'OP_*'] },
-    // A profile's network only narrows the workspace's, so characters without GitHub get none.
-    ...(active ? { network: hasGithub ? { allowed_domains: GITHUB_HOSTS } : false } : {}),
+    // A profile's network only narrows the workspace's, so characters without a system get none.
+    ...(active ? { network: hosts.length > 0 ? { allowed_domains: hosts } : false } : {}),
     processes: { max: 8 },
   };
 }
@@ -273,15 +303,28 @@ export function buildWorkspace(
   }
   mounts[SCRATCH] = { vfs: 'ram', mode: 'exec' };
   for (const system of used) {
-    for (const repo of system.repos) {
-      mounts[repo.mountPath] = {
-        vfs: 'github',
+    if (system.kind === 'github') {
+      for (const repo of system.repos) {
+        mounts[repo.mountPath] = {
+          vfs: 'github',
+          mode: 'read',
+          config: {
+            owner: repo.owner,
+            repo: repo.repo,
+            ...(repo.ref === undefined ? {} : { ref: repo.ref }),
+            token: pointerFor(config.vault, system.item, system.field),
+          },
+        };
+      }
+    } else {
+      mounts[system.mountPath] = {
+        vfs: 'gdrive',
         mode: 'read',
         config: {
-          owner: repo.owner,
-          repo: repo.repo,
-          ...(repo.ref === undefined ? {} : { ref: repo.ref }),
-          token: pointerFor(config.vault, system),
+          ...Object.fromEntries(
+            GDRIVE_FIELDS.map((key) => [key, pointerFor(config.vault, system.item, key)]),
+          ),
+          ...(system.folderId === undefined ? {} : { folder_id: system.folderId }),
         },
       };
     }
@@ -293,27 +336,28 @@ export function buildWorkspace(
   for (const character of config.characters) {
     profiles[profileFor(character.avatarId)] = profileOf(character, config.places, used);
   }
-  const [first] = used;
-  const firstRepo = first?.repos[0];
+  const github = used.find((system) => system.kind === 'github');
+  const firstRepo = github?.repos[0];
+  const hosts = hostsOf(used);
   return {
     mounts,
-    ...(first
+    ...(used.length > 0 ? { secrets: { op: { source: '1password' } } } : {}),
+    ...(github
       ? {
-          secrets: { op: { source: '1password' } },
-          // One `gh` for now: the first system's token drives it.
+          // One `gh` for now: the first GitHub system's token drives it.
           clis: {
             gh: {
               cli: 'gh',
               machine: 'in_process',
               config: {
-                token: pointerFor(config.vault, first),
+                token: pointerFor(config.vault, github.item, github.field),
                 ...(firstRepo ? { repo: `${firstRepo.owner}/${firstRepo.repo}` } : {}),
               },
             },
           },
         }
       : {}),
-    network: first ? { allowed_domains: GITHUB_HOSTS } : false,
+    network: hosts.length > 0 ? { allowed_domains: hosts } : false,
     machines: { py: { provider: 'in_process', runtime: 'monty' } },
     command_limits: { '@all': OUTPUT_LIMIT, '@line': { timeout_seconds: LINE_TIMEOUT_SECONDS } },
     profiles,

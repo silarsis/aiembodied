@@ -2,7 +2,7 @@
 
 `mirage.secrets.onepassword.onepassword_client` is module-level so that a test can replace it. This
 launcher does that before serving, so a workspace whose config points at `op://` is resolved to the
-known fake token below without any 1Password account. It also puts a fake service account token in
+known fake values below without any 1Password account. It also puts a fake service account token in
 the daemon's environment, which is what the real daemon has and what no avatar command may print.
 
 Usage: python fake_op_daemon.py <port>
@@ -18,8 +18,18 @@ from mirage.secrets import onepassword
 
 FAKE_GITHUB_TOKEN = "ghp_FAKEtoken0123456789abcdefFAKE"
 FAKE_SERVICE_TOKEN = "ops_FAKEservice0123456789"
+FAKE_DRIVE_CLIENT_ID = "1234567890-FAKEclientid.apps.googleusercontent.com"
+FAKE_DRIVE_CLIENT_SECRET = "GOCSPX-FAKEclientsecret0123456789"
+FAKE_DRIVE_REFRESH_TOKEN = "1//0gFAKErefreshtoken0123456789-FAKE"
 VAULT = "bot"
-ITEM = "GitHub"
+ITEMS = {
+    "GitHub": {"credential": FAKE_GITHUB_TOKEN},
+    "Google Drive Pippina": {
+        "client_id": FAKE_DRIVE_CLIENT_ID,
+        "client_secret": FAKE_DRIVE_CLIENT_SECRET,
+        "refresh_token": FAKE_DRIVE_REFRESH_TOKEN,
+    },
+}
 
 
 class _Secrets:
@@ -34,11 +44,13 @@ class _Vaults:
 
 class _Items:
     async def list(self, vault_id: str) -> list[Any]:
-        return [SimpleNamespace(id="item-id", title=ITEM)]
+        return [SimpleNamespace(id=f"id-{title}", title=title) for title in ITEMS]
 
     async def get(self, vault_id: str, item_id: str) -> Any:
-        field = SimpleNamespace(title="credential", value=FAKE_GITHUB_TOKEN)
-        return SimpleNamespace(fields=[field], notes="")
+        fields = ITEMS[item_id.removeprefix("id-")]
+        return SimpleNamespace(
+            fields=[SimpleNamespace(title=title, value=value) for title, value in fields.items()], notes=""
+        )
 
 
 async def _fake_client(config: Any) -> Any:

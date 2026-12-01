@@ -21,6 +21,9 @@ const DEFAULT_FIELD = 'credential';
 /** What GitHub allows in an owner or repository name; a ref may also have slashes (`feature/x`). */
 const GITHUB_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
 const GITHUB_REF_PATTERN = /^[A-Za-z0-9._/-]+$/;
+/** What Drive allows in a folder id. */
+const DRIVE_FOLDER_PATTERN = /^[A-Za-z0-9_-]+$/;
+const DEFAULT_DRIVE_MOUNT = '/drive';
 /** The terminal's own scratch memory. */
 const RESERVED_MOUNT_PATHS = new Set(['/', '/scratch']);
 
@@ -70,6 +73,26 @@ function sanitizeRepos(input: unknown, taken: Set<string>): TerminalRepo[] {
   return repos;
 }
 
+/** The fields one kind of system has beside its name and item; undefined drops the system. */
+function sanitizeSystem(
+  kind: (typeof TERMINAL_SYSTEM_KINDS)[number],
+  name: string,
+  title: string,
+  item: Record<string, unknown>,
+  mountPaths: Set<string>,
+): TerminalSystem | undefined {
+  if (kind === 'github') {
+    const field = text(item.field) ?? DEFAULT_FIELD;
+    return { name, kind, item: title, field, repos: sanitizeRepos(item.repos, mountPaths) };
+  }
+  const mountPath = text(item.mountPath) ?? DEFAULT_DRIVE_MOUNT;
+  const folderId = text(item.folderId);
+  if (!isMountPath(mountPath) || mountPaths.has(mountPath)) return undefined;
+  if (folderId !== undefined && !DRIVE_FOLDER_PATTERN.test(folderId)) return undefined;
+  mountPaths.add(mountPath);
+  return { name, kind, item: title, mountPath, ...(folderId === undefined ? {} : { folderId }) };
+}
+
 function sanitizeSystems(input: unknown, mountPaths: Set<string>): TerminalSystem[] {
   const names = new Set<string>();
   const systems: TerminalSystem[] = [];
@@ -79,11 +102,12 @@ function sanitizeSystems(input: unknown, mountPaths: Set<string>): TerminalSyste
     const name = text(item.name);
     const kind = TERMINAL_SYSTEM_KINDS.find((known) => known === item.kind);
     const title = text(item.item);
-    const field = text(item.field) ?? DEFAULT_FIELD;
     if (!name || !PLACE_NAME_PATTERN.test(name) || names.has(name)) continue;
     if (!kind || !title || !isPointerPart(title)) continue;
+    const system = sanitizeSystem(kind, name, title, item, mountPaths);
+    if (!system) continue;
     names.add(name);
-    systems.push({ name, kind, item: title, field, repos: sanitizeRepos(item.repos, mountPaths) });
+    systems.push(system);
   }
   return systems;
 }

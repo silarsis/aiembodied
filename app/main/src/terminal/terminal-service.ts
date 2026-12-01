@@ -23,7 +23,7 @@ const SCRIPT_ERROR_LINES = 15;
 type Relaunch = 'token refused' | 'restart requested';
 
 /** What the tool needs from a running terminal. */
-export type TerminalClient = Pick<MirageClient, 'ensureSession' | 'shell' | 'answerAsk'>;
+export type TerminalClient = Pick<MirageClient, 'freshSession' | 'shell' | 'answerAsk'>;
 
 export interface TerminalServiceOptions {
   config: () => TerminalConfig;
@@ -49,6 +49,8 @@ export class TerminalService {
   private flight: Promise<MirageClient | null> | null = null;
   /** Whether `flight` is the one from app launch, which a failing tool call must not interrupt. */
   private launching = false;
+  /** How many times the workspace was built; a session made in an earlier build may hold old profile rules. */
+  private builds = 0;
   private readonly env: NodeJS.ProcessEnv;
   private readonly platform: string;
 
@@ -60,6 +62,11 @@ export class TerminalService {
   /** The client once the workspace is ready; null while starting or after a failure. */
   client(): TerminalClient | null {
     return this.ready;
+  }
+
+  /** Changes each time the workspace is built again, which makes every session stale. */
+  generation(): number {
+    return this.builds;
   }
 
   /** Why the terminal is not available, once starting has failed. */
@@ -139,6 +146,7 @@ export class TerminalService {
     const startedAt = Date.now();
     try {
       this.ready = await this.bringUp(relaunch);
+      this.builds += 1;
       this.failure = null;
       terminalLog(logger, 'info', 'ready', {
         places: this.options.config().places.length,

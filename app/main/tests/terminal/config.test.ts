@@ -137,6 +137,50 @@ describe('sanitizeTerminalConfig', () => {
       ]);
     });
 
+    describe('Google Drive', () => {
+      const drive = { name: 'gdrive', kind: 'gdrive', item: 'Google Drive Pippina' };
+
+      it('defaults the mount path and keeps a folder id', () => {
+        const result = sanitize({
+          systems: [drive, { ...drive, name: 'work', mountPath: '/work-drive', folderId: 'a_B-9' }],
+        });
+        expect(result?.systems).toEqual([
+          { ...drive, mountPath: '/drive' },
+          { ...drive, name: 'work', mountPath: '/work-drive', folderId: 'a_B-9' },
+        ]);
+      });
+
+      it('drops a Drive whose mount path clashes or whose folder id is unsafe', () => {
+        const result = sanitize({
+          systems: [
+            { ...drive, name: 'a', mountPath: '/shared' },
+            { ...drive, name: 'b', mountPath: '/scratch' },
+            { ...drive, name: 'c', mountPath: 'drive' },
+            { ...drive, name: 'd', folderId: 'a b' },
+            { ...drive, name: 'e', folderId: "x'; rm" },
+            { ...drive, name: 'f', item: 'a/b' },
+            { ...drive, name: 'g' },
+            { ...drive, name: 'h' },
+          ],
+        });
+        expect(result?.systems.map((system) => system.name)).toEqual(['g']);
+      });
+
+      it("clashes with a repository's mount path whichever comes first", () => {
+        const result = sanitize({
+          systems: [{ ...github, repos: [{ ...repo, mountPath: '/drive' }] }, drive],
+        });
+        expect(result?.systems.map((system) => system.name)).toEqual(['github']);
+      });
+
+      it('has no repos or field, and keeps a mix of both kinds', () => {
+        const result = sanitize({ systems: [github, drive] });
+        expect(result?.systems.map((system) => system.kind)).toEqual(['github', 'gdrive']);
+        expect(result?.systems[1]).not.toHaveProperty('repos');
+        expect(result?.systems[1]).not.toHaveProperty('field');
+      });
+    });
+
     it('falls back to the default vault for a name that cannot be in a pointer', () => {
       expect(sanitize({ vault: 'a/b' })?.vault).toBe('bot');
     });

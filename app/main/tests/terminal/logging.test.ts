@@ -45,7 +45,7 @@ function fakeMirage(
     }
     if (method === 'GET' && url.pathname === '/v1/workspaces/aiembodied')
       return json({ status: 'running' });
-    if (url.pathname.endsWith('/sessions')) return json({}, 201);
+    if (url.pathname.includes('/sessions')) return json({}, method === 'DELETE' ? 404 : 201);
     if (url.pathname.includes('/tools/shell'))
       return shell((JSON.parse(String(init?.body)) as { command: string }).command);
     return json({});
@@ -77,6 +77,7 @@ function setup(fetchFn: typeof fetch) {
       config: () => FIXED_CONFIG,
       client: () => service.client(),
       unavailableReason: () => service.unavailableReason(),
+      generation: () => service.generation(),
       recover: (cause) => service.recover(cause),
       approvals: broker,
       logger,

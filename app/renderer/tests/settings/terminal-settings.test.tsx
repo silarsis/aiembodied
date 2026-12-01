@@ -358,6 +358,108 @@ describe('Terminal page', () => {
       );
     });
 
+    describe('Google Drive', () => {
+      const drive = {
+        name: 'gdrive',
+        kind: 'gdrive' as const,
+        item: 'Google Drive Pippina',
+        mountPath: '/drive',
+      };
+      const withDrive: TerminalConfig = { ...initial, systems: [drive] };
+
+      it('adds Google Drive with a unique name', async () => {
+        const api = terminalBridge();
+        render(<TerminalSettings api={api} />);
+        fireEvent.click(await screen.findByText('Add Google Drive'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({ ...initial, systems: [drive] }),
+        );
+        fireEvent.click(screen.getByText('Add Google Drive'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+              systems: [drive, { ...drive, name: 'gdrive-2' }],
+            }),
+          ),
+        );
+      });
+
+      it('edits the item, the mount path and the folder id, and clears the folder id', async () => {
+        const api = terminalBridge(withDrive);
+        render(<TerminalSettings api={api} />);
+        const item = await screen.findByLabelText('1Password item');
+        fireEvent.change(item, { target: { value: 'Drive work' } });
+        fireEvent.blur(item);
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({
+            ...withDrive,
+            systems: [{ ...drive, item: 'Drive work' }],
+          }),
+        );
+        const mount = screen.getByLabelText('Mount path');
+        fireEvent.change(mount, { target: { value: '/gdrive' } });
+        fireEvent.blur(mount);
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({
+            ...withDrive,
+            systems: [{ ...drive, item: 'Drive work', mountPath: '/gdrive' }],
+          }),
+        );
+        const folder = screen.getByLabelText('Folder id (optional)');
+        fireEvent.change(folder, { target: { value: 'abc_DEF-1' } });
+        fireEvent.blur(folder);
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({
+            ...withDrive,
+            systems: [
+              { ...drive, item: 'Drive work', mountPath: '/gdrive', folderId: 'abc_DEF-1' },
+            ],
+          }),
+        );
+      });
+
+      it('refuses a mount path that a place uses and a folder id with odd characters', async () => {
+        const api = terminalBridge(withDrive);
+        render(<TerminalSettings api={api} />);
+        const mount = await screen.findByLabelText('Mount path');
+        fireEvent.change(mount, { target: { value: '/shared' } });
+        fireEvent.blur(mount);
+        expect((await screen.findByRole('alert')).textContent).toContain('already used');
+        fireEvent.change(mount, { target: { value: '/drive' } });
+        const folder = screen.getByLabelText('Folder id (optional)');
+        fireEvent.change(folder, { target: { value: 'a b' } });
+        fireEvent.blur(folder);
+        expect((await screen.findByRole('alert')).textContent).toContain('folder id');
+        expect(api.set).not.toHaveBeenCalled();
+      });
+
+      it('lists it beside GitHub on the character, grants it, and removes it with its grants', async () => {
+        const api = terminalBridge({
+          ...withDrive,
+          systems: [...withDrive.systems, { ...github }],
+        });
+        render(<TerminalSettings api={api} />);
+        fireEvent.click(await screen.findByLabelText('Echo uses gdrive'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+              characters: [{ ...initial.characters[0], systems: ['gdrive'] }],
+            }),
+          ),
+        );
+        expect(screen.getByLabelText('Echo uses github')).toBeTruthy();
+        fireEvent.click(screen.getByText('Remove system gdrive'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+              systems: [github],
+              characters: [{ ...initial.characters[0], systems: [] }],
+            }),
+          ),
+        );
+      });
+    });
+
     it('offers no system checkboxes while there are no systems', async () => {
       render(<TerminalSettings api={terminalBridge()} />);
       await screen.findByLabelText('Echo sees shared');
