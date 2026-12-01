@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemorySecretStore } from '../../src/config/secret-store.js';
-import type { MirageClient } from '../../src/terminal/client.js';
+import { MirageClient } from '../../src/terminal/client.js';
 import { TerminalService } from '../../src/terminal/terminal-service.js';
 import { FIXED_CONFIG } from './fixed-config.js';
 
@@ -18,12 +18,7 @@ afterEach(async () => {
   await rm(userData, { recursive: true, force: true });
 });
 
-function setup(
-  platform: string,
-  up: boolean[],
-  afterwards = true,
-  secretStore = new InMemorySecretStore(),
-) {
+function setup(platform: string, up: boolean[], afterwards = true) {
   const calls: string[] = [];
   const isUp = vi.fn(async () => up.shift() ?? afterwards);
   const createOrReplaceWorkspace = vi.fn(async () => ({ replaced: false, started: false }));
@@ -33,6 +28,7 @@ function setup(
     return client;
   });
   const launch = vi.fn();
+  const secretStore = new InMemorySecretStore();
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const service = new TerminalService({
     config: () => FIXED_CONFIG,
@@ -77,29 +73,62 @@ describe('TerminalService on Windows', () => {
     });
   });
 
-  it('leaves a running daemon alone while its places and token are the same, and restarts it when they change', async () => {
-    const secrets = new InMemorySecretStore();
-    const first = setup('win32', [false, true], true, secrets);
+  it('leaves a running daemon alone while its places are the same, and restarts it when they change', async () => {
+    const first = setup('win32', [false, true]);
     await first.service.start();
     expect(first.launch).toHaveBeenCalledTimes(1);
 
-    const same = setup('win32', [true], true, secrets);
+    const same = setup('win32', [true]);
     await same.service.start();
     expect(same.launch).not.toHaveBeenCalled();
     expect(same.createOrReplaceWorkspace).toHaveBeenCalled();
 
     await rm(path.join(userData, 'mirage', 'places.sig'));
-    const changed = setup('win32', [true, true], true, secrets);
+    // The old container still answers for a moment; the wait is for the new one.
+    const changed = setup('win32', [true, true, false, true]);
     await changed.service.start();
     expect(changed.launch).toHaveBeenCalledTimes(1);
+    expect(changed.service.client()).not.toBeNull();
+  });
 
-    // A dev run keeps the token in memory only, so the next run brings a new one.
-    const newToken = setup('win32', [true, true]);
-    await newToken.service.start();
-    expect(newToken.launch).toHaveBeenCalledTimes(1);
-    expect(newToken.logger.info).toHaveBeenCalledWith(
+  it('starts a reused container again when it refuses the token', async () => {
+    await setup('win32', [false, true]).service.start();
+
+    // A new dev run has a new token; the container left running still holds the old one.
+    const up = [true, true, false, true];
+    let refused = false;
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v1/health')
+        return (up.shift() ?? true) ? new Response('{}') : new Response('{}', { status: 503 });
+      if (init?.method === 'POST' && url.pathname === '/v1/workspaces' && !refused) {
+        refused = true;
+        return new Response('{"error":{"code":"unauthorized"}}', { status: 401 });
+      }
+      return new Response('{"status":"running"}', { status: 201 });
+    });
+    const launch = vi.fn();
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const service = new TerminalService({
+      config: () => FIXED_CONFIG,
+      secretStore: new InMemorySecretStore(),
+      userDataPath: userData,
+      repoRoot,
+      logger,
+      env: {},
+      platform: 'win32',
+      launch,
+      makeClient: (baseUrl, token) => new MirageClient({ baseUrl, token, fetchFn }),
+      readyTimeoutMs: 50,
+      pollMs: 5,
+    });
+    await service.start();
+
+    expect(service.client()).not.toBeNull();
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(logger.info).toHaveBeenCalledWith(
       'Terminal: launching the container',
-      expect.objectContaining({ reason: 'places or token changed' }),
+      expect.objectContaining({ reason: 'token refused' }),
     );
   });
 

@@ -118,12 +118,20 @@ export class TerminalService {
     const token = await this.token();
     const client = (this.options.makeClient ?? defaultClient)(url, token);
 
+    let reused = false;
     if (this.platform === 'win32') {
-      await this.ensureContainer(client, config, token, url);
+      reused = await this.ensureContainer(client, config, token, url, false);
     } else if (!(await client.isUp())) {
       throw new Error(`Mirage is not running at ${url}, and this PC cannot start it.`);
     }
-    const workspace = await client.createOrReplaceWorkspace(WORKSPACE_ID, buildWorkspace(config));
+    const create = () => client.createOrReplaceWorkspace(WORKSPACE_ID, buildWorkspace(config));
+    const workspace = await create().catch(async (error: unknown) => {
+      // A dev run keeps the token in memory only, so a container left running by an earlier run
+      // holds a different one and refuses this run's calls. Start it again with this run's token.
+      if (!reused || mirageErrorFields(error).status !== 401) throw error;
+      await this.ensureContainer(client, config, token, url, true);
+      return create();
+    });
     terminalLog(this.options.logger, 'info', 'workspace ready', {
       workspaceId: WORKSPACE_ID,
       ...workspace,
@@ -131,13 +139,17 @@ export class TerminalService {
     return client;
   }
 
-  /** On Windows: write the places file and (re)start the container unless the one running has these places. */
+  /**
+   * On Windows: write the places file and (re)start the container unless the one running has these
+   * places (or `relaunch` says to). Resolves to whether the running container was kept.
+   */
   private async ensureContainer(
     client: MirageClient,
     config: TerminalConfig,
     token: string,
     url: string,
-  ): Promise<void> {
+    relaunch: boolean,
+  ): Promise<boolean> {
     const dir = path.join(this.options.userDataPath, 'mirage');
     const placesFile = path.join(dir, 'places.json');
     const signatureFile = path.join(dir, 'places.sig');
@@ -153,34 +165,37 @@ export class TerminalService {
       2,
     );
     await writeFile(placesFile, places, 'utf8');
-    // The token is in the signature because a dev run keeps it only in memory: a new run has a new
-    // token, and a container still holding the old one answers every call with 401.
-    const signature = createHash('sha256').update(token).update('\n').update(places).digest('hex');
+    const signature = createHash('sha256').update(places).digest('hex');
     const started = await readFile(signatureFile, 'utf8').catch(() => '');
     const running = await client.isUp();
-    if (running && started === signature) {
+    if (running && started === signature && !relaunch) {
       terminalLog(this.options.logger, 'info', 'container reused', { url });
-      return;
+      return true;
     }
 
     const waitStart = Date.now();
-    this.launchScript(placesFile, token, url, running ? 'places or token changed' : 'not running');
+    const reason = relaunch ? 'token refused' : running ? 'places changed' : 'not running';
+    this.launchScript(placesFile, token, url, reason);
     await writeFile(signatureFile, signature, 'utf8');
     const deadline = waitStart + (this.options.readyTimeoutMs ?? READY_TIMEOUT_MS);
-    while (!(await client.isUp())) {
-      // The start script fails within seconds and says why on stderr; don't wait out the deadline.
-      const scriptError = await this.scriptError(waitStart);
-      if (scriptError) throw new Error(`The Mirage start script failed: ${scriptError}`);
-      if (Date.now() > deadline) {
-        throw new Error(
-          `Mirage did not answer at ${url} within ${Math.round((this.options.readyTimeoutMs ?? READY_TIMEOUT_MS) / 1000)} seconds. See mirage.err.log in ${path.join(this.options.userDataPath, 'logs')}.`,
-        );
+    // The old container answers until the script has removed it; only the new one counts.
+    for (const up of running ? [false, true] : [true]) {
+      while ((await client.isUp()) !== up) {
+        // The start script fails within seconds and says why on stderr; don't wait out the deadline.
+        const scriptError = await this.scriptError(waitStart);
+        if (scriptError) throw new Error(`The Mirage start script failed: ${scriptError}`);
+        if (Date.now() > deadline) {
+          throw new Error(
+            `Mirage did not ${up ? 'answer' : 'stop'} at ${url} within ${Math.round((this.options.readyTimeoutMs ?? READY_TIMEOUT_MS) / 1000)} seconds. See mirage.err.log in ${path.join(this.options.userDataPath, 'logs')}.`,
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, this.options.pollMs ?? 1000));
       }
-      await new Promise((resolve) => setTimeout(resolve, this.options.pollMs ?? 1000));
     }
     terminalLog(this.options.logger, 'info', 'daemon answered', {
       waitedMs: Date.now() - waitStart,
     });
+    return false;
   }
 
   private launchScript(placesFile: string, token: string, url: string, reason: string): void {
