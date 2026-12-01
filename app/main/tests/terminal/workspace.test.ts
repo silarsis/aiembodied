@@ -1,28 +1,41 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildWorkspace } from '../../src/terminal/workspace.js';
-import { FIXED_CONFIG } from './fixed-config.js';
+import { FIXED_CONFIG, GITHUB_CONFIG } from './fixed-config.js';
 
 const FIXTURE = new URL(
   '../../../../services/mirage/tests/fixtures/workspace.json',
   import.meta.url,
 );
+const GITHUB_FIXTURE = new URL(
+  '../../../../services/mirage/tests/fixtures/workspace-github.json',
+  import.meta.url,
+);
+const NO_VAULT = { vaultToken: false };
+const VAULT = { vaultToken: true };
 
 describe('buildWorkspace', () => {
   it('matches the fixture that services/mirage runs against a real daemon', () => {
     const fixture: unknown = JSON.parse(readFileSync(FIXTURE, 'utf8'));
-    expect(buildWorkspace(FIXED_CONFIG)).toEqual(fixture);
+    expect(buildWorkspace(FIXED_CONFIG, NO_VAULT)).toEqual(fixture);
+  });
+
+  it('matches the GitHub fixture that services/mirage runs against a real daemon', () => {
+    const fixture: unknown = JSON.parse(readFileSync(GITHUB_FIXTURE, 'utf8'));
+    expect(buildWorkspace(GITHUB_CONFIG, VAULT)).toEqual(fixture);
   });
 
   it('mounts read-only places read-only and writable ones with exec', () => {
-    const { mounts } = buildWorkspace(FIXED_CONFIG) as { mounts: Record<string, { mode: string }> };
+    const { mounts } = buildWorkspace(FIXED_CONFIG, NO_VAULT) as {
+      mounts: Record<string, { mode: string }>;
+    };
     expect(mounts['/repo/docs'].mode).toBe('read');
     expect(mounts['/home/echo'].mode).toBe('exec');
     expect(mounts['/scratch']).toEqual({ vfs: 'ram', mode: 'exec' });
   });
 
   it('starts a character with no home place in scratch and hides the places it lacks', () => {
-    const { profiles } = buildWorkspace(FIXED_CONFIG) as {
+    const { profiles } = buildWorkspace(FIXED_CONFIG, NO_VAULT) as {
       profiles: Record<string, { cwd?: string; paths?: { hide: string[] } }>;
     };
     expect(profiles['avatar-echo'].cwd).toBe('/home/echo');
@@ -31,7 +44,7 @@ describe('buildWorkspace', () => {
   });
 
   it('denies everything to a session without a character profile', () => {
-    const workspace = buildWorkspace(FIXED_CONFIG) as {
+    const workspace = buildWorkspace(FIXED_CONFIG, NO_VAULT) as {
       profile: string;
       profiles: Record<string, { commands: Record<string, string> }>;
     };
@@ -45,7 +58,7 @@ describe('buildWorkspace', () => {
         ...FIXED_CONFIG,
         characters: [{ avatarId: 'x', preset, places: ['shared'] }],
       };
-      const { profiles } = buildWorkspace(config) as {
+      const { profiles } = buildWorkspace(config, NO_VAULT) as {
         profiles: Record<string, { commands: Record<string, unknown> }>;
       };
       return profiles['avatar-x'].commands;
@@ -84,11 +97,11 @@ describe('buildWorkspace', () => {
           { avatarId: 'x', preset: 'look' as const, places: ['home-echo', 'repo-docs'] },
         ],
       };
-      const { profiles } = buildWorkspace(config) as {
+      const { profiles } = buildWorkspace(config, NO_VAULT) as {
         profiles: Record<string, { mounts?: unknown }>;
       };
       expect(profiles['avatar-x'].mounts).toEqual({ '/home/echo': { mode: 'read' } });
-      const other = buildWorkspace(FIXED_CONFIG) as {
+      const other = buildWorkspace(FIXED_CONFIG, NO_VAULT) as {
         profiles: Record<string, { mounts?: unknown }>;
       };
       expect(other.profiles['avatar-echo'].mounts).toBeUndefined();
@@ -122,6 +135,158 @@ describe('buildWorkspace', () => {
       expect(commands.find).toEqual({ '-delete': expect.objectContaining({ decision: 'ask' }) });
       expect(commands.rm).toMatchObject({ decision: 'ask' });
       expect(commands.curl).toBe('deny');
+    });
+  });
+
+  describe('systems', () => {
+    type Profile = {
+      paths: { hide: string[] };
+      commands: Record<string, unknown>;
+      vars: { hide: string[] };
+      network?: unknown;
+      env?: unknown;
+    };
+    const build = (config = GITHUB_CONFIG, options = VAULT) =>
+      buildWorkspace(config, options) as {
+        mounts: Record<string, unknown>;
+        secrets?: unknown;
+        clis?: Record<string, { cli: string; machine: string; config: Record<string, unknown> }>;
+        network: unknown;
+        profiles: Record<string, Profile>;
+      };
+    const POINTER = { from: 'op', ref: 'op://bot/GitHub', key: 'credential' };
+    const second = {
+      name: 'other',
+      kind: 'github' as const,
+      item: 'Other',
+      field: 'token',
+      repos: [{ owner: 'a', repo: 'b', mountPath: '/repos/b' }],
+    };
+
+    const ungranted = {
+      ...GITHUB_CONFIG,
+      characters: GITHUB_CONFIG.characters.map((character) => ({ ...character, systems: [] })),
+    };
+
+    it('leaves the workspace as it was without the token', () => {
+      expect(build(GITHUB_CONFIG, NO_VAULT)).toEqual(build(ungranted, NO_VAULT));
+      const { profiles, mounts, network } = build(GITHUB_CONFIG, NO_VAULT);
+      expect(mounts['/repos/demo']).toBeUndefined();
+      expect(network).toBe(false);
+      expect(profiles['avatar-echo'].network).toBeUndefined();
+    });
+
+    it('leaves the workspace as it was when no character has a system', () => {
+      expect(build(ungranted)).toEqual(build(ungranted, NO_VAULT));
+      expect(build(ungranted).network).toBe(false);
+      expect(build(ungranted).mounts['/repos/demo']).toBeUndefined();
+    });
+
+    it('holds only pointers: one op source, a read-only github mount and gh', () => {
+      const workspace = build();
+      expect(workspace.secrets).toEqual({ op: { source: '1password' } });
+      expect(workspace.mounts['/repos/demo']).toEqual({
+        vfs: 'github',
+        mode: 'read',
+        config: { owner: 'octo', repo: 'demo', ref: 'main', token: POINTER },
+      });
+      expect(workspace.clis).toEqual({
+        gh: {
+          cli: 'gh',
+          machine: 'in_process',
+          config: { token: POINTER, repo: 'octo/demo' },
+        },
+      });
+    });
+
+    it('allows only the GitHub hosts, in the workspace and for the characters who have GitHub', () => {
+      const workspace = build();
+      const hosts = { allowed_domains: ['api.github.com', 'github.com'] };
+      expect(workspace.network).toEqual(hosts);
+      expect(workspace.profiles['avatar-echo'].network).toEqual(hosts);
+      expect(workspace.profiles['avatar-bob'].network).toBe(false);
+    });
+
+    it('lets a character with GitHub read, and asks before changes and non-GET api calls', () => {
+      const { gh } = build().profiles['avatar-echo'].commands as { gh: Record<string, unknown> };
+      const ask = { decision: 'ask', reason: "GitHub changes need Kevin's OK" };
+      expect(gh['*']).toEqual(ask);
+      expect(gh.issue).toMatchObject({ list: 'allow', view: 'allow' });
+      expect(gh.issue).not.toHaveProperty('create');
+      expect(gh.repo).toMatchObject({ view: 'allow', clone: 'allow', autolink: { list: 'allow' } });
+      expect(gh.api).toEqual({
+        '*': 'allow',
+        '--method': { '*': ask, values: { GET: 'allow' } },
+        '--field': ask,
+        '-f': ask,
+        '--input': ask,
+      });
+    });
+
+    it('denies writes to a look character with GitHub', () => {
+      const config = {
+        ...GITHUB_CONFIG,
+        characters: [
+          { avatarId: 'bob', preset: 'look' as const, places: ['shared'], systems: ['github'] },
+        ],
+      };
+      const { gh } = build(config).profiles['avatar-bob'].commands as {
+        gh: Record<string, unknown>;
+      };
+      expect(gh['*']).toMatchObject({ decision: 'deny' });
+      expect(gh.pr).toMatchObject({ list: 'allow' });
+    });
+
+    it('denies gh and hides the repositories from a character without the system', () => {
+      const bob = build().profiles['avatar-bob'];
+      expect(bob.commands.gh).toEqual({
+        decision: 'deny',
+        reason: 'This character has no GitHub access',
+      });
+      expect(bob.paths.hide).toContain('/repos/demo');
+      expect(build().profiles['avatar-echo'].paths.hide).not.toContain('/repos/demo');
+    });
+
+    it('hides the repositories of a system a character lacks, and lets the first system drive gh', () => {
+      const config = {
+        ...GITHUB_CONFIG,
+        systems: [second, ...GITHUB_CONFIG.systems],
+        characters: [
+          { avatarId: 'echo', preset: 'helper' as const, places: [], systems: ['github'] },
+          { avatarId: 'bob', preset: 'trusted' as const, places: [], systems: ['other'] },
+        ],
+      };
+      const workspace = build(config);
+      expect(workspace.profiles['avatar-echo'].paths.hide).toContain('/repos/b');
+      expect(workspace.profiles['avatar-echo'].paths.hide).not.toContain('/repos/demo');
+      expect(workspace.profiles['avatar-bob'].paths.hide).toContain('/repos/demo');
+      expect(workspace.profiles['avatar-bob'].paths.hide).not.toContain('/repos/b');
+      expect(workspace.clis?.gh.config).toEqual({
+        token: { from: 'op', ref: 'op://bot/Other', key: 'token' },
+        repo: 'a/b',
+      });
+    });
+
+    it('does not mount a system nobody may use', () => {
+      const config = { ...GITHUB_CONFIG, systems: [...GITHUB_CONFIG.systems, second] };
+      expect(build(config).mounts['/repos/b']).toBeUndefined();
+    });
+
+    it('hides OP_* and MIRAGE_* from every profile, with or without the token', () => {
+      for (const options of [NO_VAULT, VAULT]) {
+        const { profiles } = build(GITHUB_CONFIG, options);
+        for (const profile of Object.values(profiles).filter((one) => one.vars)) {
+          expect(profile.vars.hide).toEqual(['MIRAGE_*', 'OP_*']);
+        }
+      }
+    });
+
+    it('never gives a profile an env, which could carry a credential pointer', () => {
+      for (const options of [NO_VAULT, VAULT]) {
+        for (const profile of Object.values(build(GITHUB_CONFIG, options).profiles)) {
+          expect(profile).not.toHaveProperty('env');
+        }
+      }
     });
   });
 });

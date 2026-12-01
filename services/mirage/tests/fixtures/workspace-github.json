@@ -1,0 +1,451 @@
+{
+  "mounts": {
+    "/home/echo": {
+      "vfs": "disk",
+      "mode": "exec",
+      "config": {
+        "root": "/places/home-echo/echo"
+      }
+    },
+    "/shared": {
+      "vfs": "disk",
+      "mode": "exec",
+      "config": {
+        "root": "/places/shared/shared"
+      }
+    },
+    "/repo/docs": {
+      "vfs": "disk",
+      "mode": "read",
+      "config": {
+        "root": "/places/repo-docs/docs"
+      }
+    },
+    "/secret": {
+      "vfs": "disk",
+      "mode": "exec",
+      "config": {
+        "root": "/places/secret/secret"
+      }
+    },
+    "/scratch": {
+      "vfs": "ram",
+      "mode": "exec"
+    },
+    "/repos/demo": {
+      "vfs": "github",
+      "mode": "read",
+      "config": {
+        "owner": "octo",
+        "repo": "demo",
+        "ref": "main",
+        "token": {
+          "from": "op",
+          "ref": "op://bot/GitHub",
+          "key": "credential"
+        }
+      }
+    }
+  },
+  "secrets": {
+    "op": {
+      "source": "1password"
+    }
+  },
+  "clis": {
+    "gh": {
+      "cli": "gh",
+      "machine": "in_process",
+      "config": {
+        "token": {
+          "from": "op",
+          "ref": "op://bot/GitHub",
+          "key": "credential"
+        },
+        "repo": "octo/demo"
+      }
+    }
+  },
+  "network": {
+    "allowed_domains": ["api.github.com", "github.com"]
+  },
+  "machines": {
+    "py": {
+      "provider": "in_process",
+      "runtime": "monty"
+    }
+  },
+  "command_limits": {
+    "@all": {
+      "max_lines": 200,
+      "max_bytes": 16384
+    },
+    "@line": {
+      "timeout_seconds": 60
+    }
+  },
+  "profiles": {
+    "nobody": {
+      "commands": {
+        "*": "deny"
+      }
+    },
+    "avatar-echo": {
+      "cwd": "/home/echo",
+      "paths": {
+        "hide": ["/secret"]
+      },
+      "commands": {
+        "*": "allow",
+        "rm": {
+          "decision": "ask",
+          "reason": "Deleting files needs Kevin's OK"
+        },
+        "rmdir": {
+          "decision": "ask",
+          "reason": "Deleting files needs Kevin's OK"
+        },
+        "unlink": {
+          "decision": "ask",
+          "reason": "Deleting files needs Kevin's OK"
+        },
+        "find": {
+          "-delete": {
+            "decision": "ask",
+            "reason": "Deleting files needs Kevin's OK"
+          }
+        },
+        "curl": "deny",
+        "wget": "deny",
+        "git": {
+          "operands": {
+            "push": {
+              "decision": "ask",
+              "reason": "Pushing needs Kevin's OK"
+            }
+          }
+        },
+        "gh": {
+          "*": {
+            "decision": "ask",
+            "reason": "GitHub changes need Kevin's OK"
+          },
+          "auth": {
+            "status": "allow",
+            "token": "allow"
+          },
+          "cache": {
+            "list": "allow"
+          },
+          "gist": {
+            "list": "allow",
+            "view": "allow"
+          },
+          "help": "allow",
+          "issue": {
+            "list": "allow",
+            "status": "allow",
+            "view": "allow"
+          },
+          "label": {
+            "list": "allow"
+          },
+          "org": {
+            "list": "allow"
+          },
+          "pr": {
+            "checks": "allow",
+            "diff": "allow",
+            "list": "allow",
+            "status": "allow",
+            "view": "allow"
+          },
+          "release": {
+            "list": "allow",
+            "view": "allow"
+          },
+          "repo": {
+            "autolink": {
+              "list": "allow",
+              "view": "allow"
+            },
+            "clone": "allow",
+            "deploy-key": {
+              "list": "allow"
+            },
+            "gitignore": {
+              "list": "allow",
+              "view": "allow"
+            },
+            "license": {
+              "list": "allow",
+              "view": "allow"
+            },
+            "list": "allow",
+            "view": "allow"
+          },
+          "ruleset": {
+            "check": "allow",
+            "list": "allow",
+            "view": "allow"
+          },
+          "run": {
+            "list": "allow",
+            "view": "allow",
+            "watch": "allow"
+          },
+          "search": {
+            "code": "allow",
+            "commits": "allow",
+            "issues": "allow",
+            "prs": "allow",
+            "repos": "allow"
+          },
+          "secret": {
+            "list": "allow"
+          },
+          "variable": {
+            "get": "allow",
+            "list": "allow"
+          },
+          "version": "allow",
+          "workflow": {
+            "list": "allow",
+            "view": "allow"
+          },
+          "api": {
+            "*": "allow",
+            "--method": {
+              "*": {
+                "decision": "ask",
+                "reason": "GitHub changes need Kevin's OK"
+              },
+              "values": {
+                "GET": "allow"
+              }
+            },
+            "--field": {
+              "decision": "ask",
+              "reason": "GitHub changes need Kevin's OK"
+            },
+            "-f": {
+              "decision": "ask",
+              "reason": "GitHub changes need Kevin's OK"
+            },
+            "--input": {
+              "decision": "ask",
+              "reason": "GitHub changes need Kevin's OK"
+            }
+          }
+        }
+      },
+      "vars": {
+        "hide": ["MIRAGE_*", "OP_*"]
+      },
+      "network": {
+        "allowed_domains": ["api.github.com", "github.com"]
+      },
+      "processes": {
+        "max": 8
+      }
+    },
+    "avatar-bob": {
+      "cwd": "/scratch",
+      "paths": {
+        "hide": ["/home/echo", "/repo/docs", "/secret", "/repos/demo"]
+      },
+      "commands": {
+        "*": "deny",
+        "ls": "allow",
+        "cat": "allow",
+        "head": "allow",
+        "tail": "allow",
+        "grep": "allow",
+        "find": "allow",
+        "wc": "allow",
+        "jq": "allow",
+        "sort": "allow",
+        "uniq": "allow",
+        "cut": "allow",
+        "tree": "allow",
+        "stat": "allow",
+        "file": "allow",
+        "diff": "allow",
+        "pwd": "allow",
+        "echo": "allow",
+        "date": "allow",
+        "gh": {
+          "decision": "deny",
+          "reason": "This character has no GitHub access"
+        }
+      },
+      "mounts": {
+        "/shared": {
+          "mode": "read"
+        }
+      },
+      "vars": {
+        "hide": ["MIRAGE_*", "OP_*"]
+      },
+      "network": false,
+      "processes": {
+        "max": 8
+      }
+    },
+    "avatar-ivy": {
+      "cwd": "/scratch",
+      "paths": {
+        "hide": ["/home/echo", "/repo/docs", "/secret"]
+      },
+      "commands": {
+        "*": "deny",
+        "ls": "allow",
+        "cat": "allow",
+        "head": "allow",
+        "tail": "allow",
+        "grep": "allow",
+        "find": "allow",
+        "wc": "allow",
+        "jq": "allow",
+        "sort": "allow",
+        "uniq": "allow",
+        "cut": "allow",
+        "tree": "allow",
+        "stat": "allow",
+        "file": "allow",
+        "diff": "allow",
+        "pwd": "allow",
+        "echo": "allow",
+        "date": "allow",
+        "gh": {
+          "*": {
+            "decision": "deny",
+            "reason": "This character may only read GitHub"
+          },
+          "auth": {
+            "status": "allow",
+            "token": "allow"
+          },
+          "cache": {
+            "list": "allow"
+          },
+          "gist": {
+            "list": "allow",
+            "view": "allow"
+          },
+          "help": "allow",
+          "issue": {
+            "list": "allow",
+            "status": "allow",
+            "view": "allow"
+          },
+          "label": {
+            "list": "allow"
+          },
+          "org": {
+            "list": "allow"
+          },
+          "pr": {
+            "checks": "allow",
+            "diff": "allow",
+            "list": "allow",
+            "status": "allow",
+            "view": "allow"
+          },
+          "release": {
+            "list": "allow",
+            "view": "allow"
+          },
+          "repo": {
+            "autolink": {
+              "list": "allow",
+              "view": "allow"
+            },
+            "clone": "allow",
+            "deploy-key": {
+              "list": "allow"
+            },
+            "gitignore": {
+              "list": "allow",
+              "view": "allow"
+            },
+            "license": {
+              "list": "allow",
+              "view": "allow"
+            },
+            "list": "allow",
+            "view": "allow"
+          },
+          "ruleset": {
+            "check": "allow",
+            "list": "allow",
+            "view": "allow"
+          },
+          "run": {
+            "list": "allow",
+            "view": "allow",
+            "watch": "allow"
+          },
+          "search": {
+            "code": "allow",
+            "commits": "allow",
+            "issues": "allow",
+            "prs": "allow",
+            "repos": "allow"
+          },
+          "secret": {
+            "list": "allow"
+          },
+          "variable": {
+            "get": "allow",
+            "list": "allow"
+          },
+          "version": "allow",
+          "workflow": {
+            "list": "allow",
+            "view": "allow"
+          },
+          "api": {
+            "*": "allow",
+            "--method": {
+              "*": {
+                "decision": "deny",
+                "reason": "This character may only read GitHub"
+              },
+              "values": {
+                "GET": "allow"
+              }
+            },
+            "--field": {
+              "decision": "deny",
+              "reason": "This character may only read GitHub"
+            },
+            "-f": {
+              "decision": "deny",
+              "reason": "This character may only read GitHub"
+            },
+            "--input": {
+              "decision": "deny",
+              "reason": "This character may only read GitHub"
+            }
+          }
+        }
+      },
+      "mounts": {
+        "/shared": {
+          "mode": "read"
+        }
+      },
+      "vars": {
+        "hide": ["MIRAGE_*", "OP_*"]
+      },
+      "network": {
+        "allowed_domains": ["api.github.com", "github.com"]
+      },
+      "processes": {
+        "max": 8
+      }
+    }
+  },
+  "profile": "nobody"
+}

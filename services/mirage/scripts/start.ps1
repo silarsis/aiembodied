@@ -4,7 +4,9 @@
   Uses wslc (WSL's built-in container runtime) when it is installed, otherwise Docker.
 
 .DESCRIPTION
-  The token comes from the caller's MIRAGE_AUTH_TOKEN environment variable. The places file is a
+  The token comes from the caller's MIRAGE_AUTH_TOKEN environment variable. When OP_SERVICE_ACCOUNT_TOKEN
+  is set (a read-only 1Password service account), it is handed to the daemon the same way, so Mirage can
+  read the credentials that workspace configs point at with op:// references. The places file is a
   JSON array of the host folders the terminal may see, each mounted at its containerPath:
   [{"name": "home-echo", "hostPath": "C:\\Users\\me\\Documents\\echo", "containerPath": "/places/home-echo/echo", "readOnly": false}]
 
@@ -53,15 +55,17 @@ foreach ($place in $places) {
   $volumes += @('-v', $mount)
 }
 
-# The token goes in through a file, so it never shows up on a command line.
+# The tokens go in through a file, so they never show up on a command line or in this script's output.
 $envFile = Join-Path $env:TEMP "aiembodied-mirage-$PID.env"
-Set-Content -Path $envFile -Encoding ascii -Value @(
+$envLines = @(
   'MIRAGE_AUTH_MODE=token',
   "MIRAGE_AUTH_TOKEN=$env:MIRAGE_AUTH_TOKEN",
   'MIRAGE_HOME=/mirage',
   'UV_CACHE_DIR=/uvcache'
 )
-$command = @('uv', 'run', '--with', "mirage-ai[monty]==$MirageVersion", 'uvicorn', 'mirage.server.daemon:app', '--host', '0.0.0.0', '--port', '8765')
+if ($env:OP_SERVICE_ACCOUNT_TOKEN) { $envLines += "OP_SERVICE_ACCOUNT_TOKEN=$env:OP_SERVICE_ACCOUNT_TOKEN" }
+Set-Content -Path $envFile -Encoding ascii -Value $envLines
+$command = @('uv', 'run', '--with', "mirage-ai[monty,1password]==$MirageVersion", 'uvicorn', 'mirage.server.daemon:app', '--host', '0.0.0.0', '--port', '8765')
 $storage = @('-v', 'aiembodied-mirage-home:/mirage', '-v', 'aiembodied-mirage-uv:/uvcache')
 
 # This script only runs when nothing answers on the port or the places changed, so start from a

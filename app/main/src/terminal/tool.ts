@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ApprovalBroker, ApprovalOutcome } from '../tools/approvals.js';
 import type { RegisteredTool } from '../tools/tool-registry.js';
-import type { TerminalConfig } from '../shared/terminal/types.js';
+import type { TerminalConfig, TerminalSystem } from '../shared/terminal/types.js';
 import type { PendingApproval } from '../shared/tools/approvals-types.js';
 import { isDaemonUnreachable, mirageErrorFields } from './client.js';
 import { terminalLog, type TerminalLogger } from './log.js';
@@ -83,6 +83,28 @@ function cut(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
+/** `gh` as a command word anywhere in the line, including inside quotes (`sh -c "gh pr list"`). */
+const GH_WORD = /(?:^|[\s;&|(`'"])gh(?=$|[\s;&|)`'"])/;
+
+/**
+ * The systems of the character's grants that a line touches: `gh` runs on the first system's
+ * token, and a path under a repo's mount path reads that system's repository. Decided from the
+ * text, because Mirage hands back no parse of the line.
+ */
+function systemsTouched(command: string, systems: TerminalSystem[]): string[] {
+  const usesGh = GH_WORD.test(command);
+  return systems
+    .filter(
+      (system) =>
+        usesGh ||
+        system.repos.some((repo) => {
+          const at = command.indexOf(repo.mountPath);
+          return at >= 0 && !/[A-Za-z0-9._-]/.test(command.charAt(at + repo.mountPath.length));
+        }),
+    )
+    .map((system) => system.name);
+}
+
 function clip(text: string): string {
   return text.length > MAX_RESULT_CHARS
     ? `${text.slice(0, MAX_RESULT_CHARS)}\n[Output cut: ${text.length - MAX_RESULT_CHARS} more characters. Print less, for example with head or grep.]`
@@ -96,6 +118,14 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
   const hasTerminal = (avatarId: string): boolean =>
     deps.config().enabled &&
     deps.config().characters.some((character) => character.avatarId === avatarId);
+
+  const grantedSystems = (avatarId: string): TerminalSystem[] => {
+    const { characters, systems } = deps.config();
+    const granted = new Set(
+      characters.find((character) => character.avatarId === avatarId)?.systems,
+    );
+    return systems.filter((system) => granted.has(system.name));
+  };
 
   const unavailable = (reason: string): TerminalUnavailableError =>
     new TerminalUnavailableError(`The terminal is not available: ${reason}`);
@@ -174,7 +204,13 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
     work: () => Promise<RunResult>,
   ): Promise<string> {
     const startedAt = Date.now();
-    const fields = { avatarId, command: cut(command, MAX_LOGGED_COMMAND_CHARS), ...extra };
+    const touched = systemsTouched(command, grantedSystems(avatarId));
+    const fields = {
+      avatarId,
+      command: cut(command, MAX_LOGGED_COMMAND_CHARS),
+      ...(touched.length > 0 ? { systems: touched } : {}),
+      ...extra,
+    };
     try {
       const result = await work();
       const { outcome } = result;
@@ -239,7 +275,8 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
     toolName: 'terminal',
     description:
       'A virtual bash shell with your own files. Your home folder, /shared and some of the repository are under /; run `ls /` to see them. ' +
-      'python3 runs scripts. There is no network. Deleting files or pushing asks Kevin first, and he approves on the screen.',
+      'python3 runs scripts. There is no network, except GitHub through `gh` and the repositories under /repos if you have them. ' +
+      'Deleting files, pushing or changing GitHub asks Kevin first, and he approves on the screen.',
     inputSchema: {
       type: 'object',
       properties: { command: { type: 'string', description: 'The shell line to run.' } },

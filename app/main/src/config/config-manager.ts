@@ -11,6 +11,7 @@ import {
   type CodingConfig,
 } from '../coding/config.js';
 import {
+  emptyTerminalConfig,
   sanitizeTerminalConfig,
   seedTerminalConfig,
   terminalForcedOff,
@@ -411,9 +412,7 @@ export class ConfigManager {
 
   /** The terminal settings (places and characters); off when there are none or TERMINAL_ENABLED=0. */
   getTerminal(): TerminalConfig {
-    const terminal = structuredClone(
-      this.storedTerminal ?? { enabled: false, places: [], characters: [] },
-    );
+    const terminal = structuredClone(this.storedTerminal ?? emptyTerminalConfig());
     return terminalForcedOff(this.env) ? { ...terminal, enabled: false } : terminal;
   }
 

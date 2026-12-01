@@ -1,11 +1,11 @@
 # Terminal
 
-Status: In Progress (phase 2: presets and the Terminal page).
+Status: In Progress (phase 3a: GitHub through a 1Password vault).
 
 An avatar can use a virtual terminal: a bash shell where it reads and writes its own files, reads parts of this
-repository, and runs small Python scripts. It is [Mirage](https://github.com/strukto-ai/mirage) (`mirage-ai`, a virtual
+repository, runs small Python scripts and, for characters Kevin allows, uses GitHub. It is [Mirage](https://github.com/strukto-ai/mirage) (`mirage-ai`, a virtual
 bash for agents), which runs in a container on bija and serves HTTP on `127.0.0.1:8765`. There are no real host
-programs and no network: every command is Mirage's own.
+programs: every command is Mirage's own. There is no network except GitHub for characters given that system (see Systems).
 
 ## How it fits
 
@@ -22,8 +22,8 @@ voice model ─ terminal tool ─► TerminalService ─► Mirage daemon (wslc 
   config), `client.ts` (HTTP), `terminal-service.ts` (token, container, workspace), `tool.ts` (the tool and its
   approvals), `ipc.ts` (the Terminal page's channels), `setup.ts` (what `main.ts` calls). The page is
   `app/renderer/src/settings/terminal-settings.tsx`.
-- Settings live in `preferences.json` under `terminal` (`enabled`, `places`, `characters`, each character with a
-  `preset`); types are in `shared/terminal/types.ts`. The Terminal page edits them (see below). `ConfigManager.getTerminal()` reads them, and seeds them on the first run.
+- Settings live in `preferences.json` under `terminal` (`enabled`, `places`, `vault`, `systems`, `characters`, each character with a
+  `preset` and its `systems`); types are in `shared/terminal/types.ts`. The Terminal page edits them (see below). `ConfigManager.getTerminal()` reads them, and seeds them on the first run.
   `TERMINAL_ENABLED=0` forces the terminal off.
 - The daemon token is the secret `MIRAGE_AUTH_TOKEN` (made on first use, 32 random bytes). `MIRAGE_URL` moves the
   daemon (default `http://127.0.0.1:8765`). Off Windows the app only uses a daemon that is already running, with the
@@ -51,7 +51,7 @@ voice model ─ terminal tool ─► TerminalService ─► Mirage daemon (wslc 
 | (scratch)       | `/scratch`           | in memory, lost on a restart                 |
 
 Each character has a profile `avatar-<id>` built from its preset (below): its start folder is the first writable place named `home-*` it has (else
-`/scratch`), places it does not have are hidden, `MIRAGE_*` variables read as unset and at most 8 processes run. The
+`/scratch`), places it does not have are hidden, `MIRAGE_*` and `OP_*` variables read as unset and at most 8 processes run. The
 workspace's default profile `nobody` allows no command, so a session with no character profile can run nothing. Output
 is cut at about 200 lines or 16 KB a command, a line may run 60 s, and the tool cuts what it returns at 16,000
 characters.
@@ -65,7 +65,7 @@ characters.
   model to wait. On approval the broker runs the tool with that key (and no avatar context): the tool answers the ask
   `allow` and runs the line again, once. An unknown key is an error, so a model cannot approve its own delete. A
   declined or expired approval answers the ask `deny`.
-- **No network**: `network: false`, and `curl` and `wget` are denied. **No real host programs**: `git` does not run at
+- **No network** unless a system is in play: `network: false`, and `curl` and `wget` are always denied. **No real host programs**: `git` does not run at
   all today; its `push` rule is there for when Mirage gains it.
 - **Python** runs in Mirage's in-process Monty runtime (`machines.py`), and only from a mount in `exec` mode, so
   writable places are mounted `exec` and read-only ones `read`.
@@ -152,7 +152,9 @@ Models and servers, Setup, Terminal (`settings/terminal-settings.tsx`). Every ch
 - **Service**: on/off, the state (off, starting, running, not available and why), Restart, the start script's log path.
 - **Places**: mount path, folder, read or write, remove, add. Changing places restarts the terminal when saved
   (`places.sig` differs, so the container is launched again).
-- **Characters**: one card per avatar with its preset and the places it can see. Off to a preset on an avatar with no
+- **Systems**: the vault name, whether the 1Password token was found, and per system its item, field and
+  repositories (see Systems below). Saving restarts the terminal.
+- **Characters**: one card per avatar with its preset, the places it can see and the systems it uses. Off to a preset on an avatar with no
   terminal gives it a home folder `<Documents>/aiembodied-terminal/home/<id>` at `/home/<id>`, the Helper preset and
   `shared` (`terminal:add-character`).
 - **Try it** runs a command as a character through the same tool an avatar calls, so asks still go to the approval
@@ -166,6 +168,43 @@ profiles take effect. Restart relaunches the container even when the places are 
 The tool is registered even while the terminal is off (it is offered to nobody then), so turning it on needs no restart
 of the app.
 
+## Systems and the vault
+
+A system is an outside service a character can use; today only `github`. Its credential lives in a 1Password
+vault (`terminal.vault`, default `bot`: Kevin's vault of credentials set up for agent use) as the field `field` (default `credential`) of the item `item`. Only the items named in the terminal config are ever fetched. Access
+is a per-character toggle, like places (`TerminalCharacter.systems`).
+
+- **The token.** Mirage reads the vault with a read-only 1Password service account. Its token is
+  `OP_SERVICE_ACCOUNT_TOKEN` in the repo's `.env` (loaded into `process.env`). `start.ps1` copies it into the
+  container's env file when set, so only the daemon has it; the app never passes it on a command line or logs it.
+  `TerminalService` knows only whether it is set (`TerminalView.vaultToken`, shown on the page). Setting it
+  relaunches the container: `places.sig` holds the fact `vault token set: yes/no`, never a hash of the token.
+- **Pointers only.** The workspace config holds `op://` pointers, `{ from: 'op', ref: 'op://<vault>/<item>', key: <field> }`
+  (with `secrets: { op: { source: '1password' } }`), in the `token` of each github mount and of `clis.gh`. The daemon
+  resolves them when the workspace is created and uses the value for the avatar. No profile has an `env` (a test
+  checks this), and `OP_*` is hidden in every profile. If a pointer can't be resolved (bad token, missing item),
+  the create fails and the terminal is `unavailable` with Mirage's masked message (`... cannot fetch from op`).
+- **What is mounted.** Only while the token is set and some character has the system: each repo is a read-only
+  `vfs: github` mount at its `mountPath` (`/repos/<repo>`), and `gh` is installed in-process (`clis.gh`, `machine:
+  in_process`). With two github systems the first one's token drives `gh` (one `gh` for now); repos of both
+  are mounted. There is no `git` command.
+- **Network.** `network: { allowed_domains: ['api.github.com', 'github.com'] }` (`github.com` is for `gh repo
+  clone`; raw and codeload hosts are only used without a token). A profile's network only narrows the workspace's,
+  so a character without GitHub gets `network: false`. The 1Password SDK is a native library and its calls do not
+  go through Mirage's network rule, so no 1Password host is listed.
+- **Writes ask.** Mirage's command tree can't address "writes", so the profile allows the read leaves of `gh` and
+  everything else gets the `*` rule: `ask` ("GitHub changes need Kevin's OK", approved on the card only) or, for
+  a `look` character, `deny`. `gh api` reads only with a plain GET: `-X`/`--method` other than `GET`, and `-f`,
+  `-F` and `--input` (which make gh POST), ask. A character without the system has `gh` denied and its repo
+  mounts hidden.
+- **Logging.** A command line's log record gets `systems` (names of the character's granted systems the line
+  touched: `gh` as a word, or a path under a repo mount) when there are any; it shows in Recent commands.
+- **Setting up.** Use the vault `bot`, add an API Credential item `GitHub` whose `credential` field is a GitHub
+  token, and a read-only service account on that vault; put its token in `.env` as `OP_SERVICE_ACCOUNT_TOKEN`,
+  restart the app, then Add GitHub and its repos on the Terminal page and tick it on a character.
+  `services/mirage/tests/test_github.py` runs the config against a real daemon with a stub for 1Password and
+  checks that neither the fake GitHub token nor the fake service token reaches any command or file.
+
 ## Not yet
 
-Service mounts and a room station. `TERMINAL_ENABLED=0` still forces the terminal off, and the page then shows it off.
+Other kinds of system (the page and config are ready for them), more than one `gh` identity, and a room station. `TERMINAL_ENABLED=0` still forces the terminal off, and the page then shows it off.

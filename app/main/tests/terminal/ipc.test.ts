@@ -32,7 +32,11 @@ function terminalTool(execute: RegisteredTool['execute']): RegisteredTool {
 
 function setup(
   config: TerminalConfig = FIXED_CONFIG,
-  options: { records?: Partial<DiagnosticRecord>[]; execute?: RegisteredTool['execute'] } = {},
+  options: {
+    records?: Partial<DiagnosticRecord>[];
+    execute?: RegisteredTool['execute'];
+    vaultToken?: boolean;
+  } = {},
 ) {
   const handlers = new Map<string, Handler>();
   let stored = config;
@@ -49,6 +53,7 @@ function setup(
     status: vi.fn(() => ({ state: 'ready' as const, url: 'http://127.0.0.1:8765' })),
     apply: vi.fn(async () => undefined),
     restart: vi.fn(async () => undefined),
+    vaultTokenSet: vi.fn(() => options.vaultToken ?? false),
   };
   const registry = new ToolRegistry();
   registry.register(terminalTool(options.execute ?? (async () => 'ok')));
@@ -83,6 +88,12 @@ describe('terminal IPC', () => {
     expect(view.homeBase).toBe(HOME_BASE);
   });
 
+  it('says whether the vault token is set, never what it is', async () => {
+    expect((await setup().call<TerminalView>('terminal:get')).vaultToken).toBe(false);
+    const view = await setup(FIXED_CONFIG, { vaultToken: true }).call<TerminalView>('terminal:get');
+    expect(view.vaultToken).toBe(true);
+  });
+
   it('saves settings and applies them', async () => {
     const { call, service } = setup();
     const next = { ...FIXED_CONFIG, enabled: false };
@@ -104,6 +115,7 @@ describe('terminal IPC', () => {
       avatarId: 'sage',
       preset: 'helper',
       places: ['home-sage', 'shared'],
+      systems: [],
     });
     expect(service.apply).toHaveBeenCalledTimes(1);
   });
@@ -167,6 +179,24 @@ describe('terminal IPC', () => {
       durationMs: 36,
     });
     expect(recent.at(-1)?.command).toBe('cmd 7');
+  });
+
+  it('passes the systems a command touched through, and leaves the field out otherwise', async () => {
+    const record = (n: number, systems?: unknown): Partial<DiagnosticRecord> => ({
+      message: 'Terminal: command ran',
+      occurredAt: n,
+      avatarId: 'echo',
+      attributes: { command: `cmd ${n}`, commandOutcome: 'ran', ...(systems ? { systems } : {}) },
+    });
+    const { call } = setup(FIXED_CONFIG, {
+      records: [record(1), record(2, ['github']), record(3, 'github')],
+    });
+    const recent = await call<{ command: string; systems?: string[] }[]>('terminal:recent');
+    expect(recent.map((entry) => [entry.command, entry.systems])).toEqual([
+      ['cmd 3', undefined],
+      ['cmd 2', ['github']],
+      ['cmd 1', undefined],
+    ]);
   });
 
   it('picks a folder', async () => {

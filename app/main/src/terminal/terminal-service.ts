@@ -67,6 +67,11 @@ export class TerminalService {
     return this.failure ?? 'The terminal is still starting.';
   }
 
+  /** Whether the 1Password service account token is set in the app's environment (never its value). */
+  vaultTokenSet(): boolean {
+    return !!this.env.OP_SERVICE_ACCOUNT_TOKEN?.trim();
+  }
+
   /** Where the terminal stands, for the Terminal page. */
   status(): TerminalStatus {
     const url = this.url();
@@ -172,7 +177,11 @@ export class TerminalService {
     } else if (!(await client.isUp())) {
       throw new Error(`Mirage is not running at ${url}, and this PC cannot start it.`);
     }
-    const create = () => client.createOrReplaceWorkspace(WORKSPACE_ID, buildWorkspace(config));
+    const create = () =>
+      client.createOrReplaceWorkspace(
+        WORKSPACE_ID,
+        buildWorkspace(config, { vaultToken: this.vaultTokenSet() }),
+      );
     const workspace = await create().catch(async (error: unknown) => {
       // A dev run keeps the token in memory only, so a container left running by an earlier run
       // holds a different one and refuses this run's calls. Start it again with this run's token.
@@ -213,7 +222,11 @@ export class TerminalService {
       2,
     );
     await writeFile(placesFile, places, 'utf8');
-    const signature = createHash('sha256').update(places).digest('hex');
+    // The token reaches the container through its env file, so setting it relaunches. Only the
+    // fact goes into the signature: a hash of the token would be a hash of a secret.
+    const signature = createHash('sha256')
+      .update(`${places}\nvault token set: ${this.vaultTokenSet() ? 'yes' : 'no'}`)
+      .digest('hex');
     const started = await readFile(signatureFile, 'utf8').catch(() => '');
     const running = await client.isUp();
     if (running && started === signature && !relaunch) {

@@ -7,7 +7,7 @@ import { InMemorySecretStore } from '../../src/config/secret-store.js';
 import { MirageClient } from '../../src/terminal/client.js';
 import { TerminalService } from '../../src/terminal/terminal-service.js';
 import type { TerminalConfig } from '../../src/shared/terminal/types.js';
-import { FIXED_CONFIG } from './fixed-config.js';
+import { FIXED_CONFIG, GITHUB_CONFIG } from './fixed-config.js';
 
 const repoRoot = path.resolve(__dirname, '../../../..');
 let userData: string;
@@ -24,6 +24,7 @@ function setup(
   up: boolean[],
   afterwards = true,
   config: () => TerminalConfig = () => FIXED_CONFIG,
+  env: NodeJS.ProcessEnv = {},
 ) {
   const calls: string[] = [];
   const isUp = vi.fn(async () => up.shift() ?? afterwards);
@@ -42,7 +43,7 @@ function setup(
     userDataPath: userData,
     repoRoot,
     logger,
-    env: {},
+    env,
     platform,
     launch,
     makeClient,
@@ -238,5 +239,81 @@ describe('TerminalService status, apply and restart', () => {
       expect.objectContaining({ reason: 'restart requested' }),
     );
     expect(again.service.status().state).toBe('ready');
+  });
+
+  describe('with a 1Password vault', () => {
+    const VAULT_TOKEN = 'ops_FAKEservice0123456789';
+    const withToken = { OP_SERVICE_ACCOUNT_TOKEN: VAULT_TOKEN };
+    const workspaceOf = (create: { mock: { calls: unknown[][] } }, call = 0) =>
+      create.mock.calls[call][1] as { secrets?: unknown; network: unknown };
+
+    it('builds the workspace with the systems only while the token is set', async () => {
+      const on = setup('linux', [], true, () => GITHUB_CONFIG, withToken);
+      await on.service.start();
+      expect(on.service.vaultTokenSet()).toBe(true);
+      expect(workspaceOf(on.createOrReplaceWorkspace).secrets).toEqual({
+        op: { source: '1password' },
+      });
+
+      const off = setup('linux', [], true, () => GITHUB_CONFIG, { OP_SERVICE_ACCOUNT_TOKEN: ' ' });
+      await off.service.start();
+      expect(off.service.vaultTokenSet()).toBe(false);
+      expect(workspaceOf(off.createOrReplaceWorkspace).secrets).toBeUndefined();
+      expect(workspaceOf(off.createOrReplaceWorkspace).network).toBe(false);
+    });
+
+    it('hands the token to the start script through the environment, and keeps it out of the config and logs', async () => {
+      const { service, launch, createOrReplaceWorkspace, logger } = setup(
+        'win32',
+        [false, true],
+        true,
+        () => GITHUB_CONFIG,
+        withToken,
+      );
+      await service.start();
+      const [command, env] = launch.mock.calls[0];
+      expect(env.OP_SERVICE_ACCOUNT_TOKEN).toBe(VAULT_TOKEN);
+      expect(command).not.toContain(VAULT_TOKEN);
+      expect(JSON.stringify(createOrReplaceWorkspace.mock.calls)).not.toContain(VAULT_TOKEN);
+      expect(JSON.stringify(logger.info.mock.calls)).not.toContain(VAULT_TOKEN);
+    });
+
+    it('launches the container again when the token appears, and only keeps the fact in the signature', async () => {
+      await setup('win32', [false, true], true, () => GITHUB_CONFIG).service.start();
+
+      const same = setup('win32', [true], true, () => GITHUB_CONFIG);
+      await same.service.start();
+      expect(same.launch).not.toHaveBeenCalled();
+
+      const added = setup('win32', [true, true, false, true], true, () => GITHUB_CONFIG, withToken);
+      await added.service.start();
+      expect(added.launch).toHaveBeenCalledTimes(1);
+      expect(added.logger.info).toHaveBeenCalledWith(
+        'Terminal: launching the container',
+        expect.objectContaining({ reason: 'places changed' }),
+      );
+      const signature = await readFile(path.join(userData, 'mirage', 'places.sig'), 'utf8');
+      expect(signature).toMatch(/^[0-9a-f]{64}$/);
+    });
+
+    it("reports a workspace the vault could not fill as unavailable, with Mirage's words", async () => {
+      const { service, createOrReplaceWorkspace } = setup(
+        'linux',
+        [],
+        true,
+        () => GITHUB_CONFIG,
+        withToken,
+      );
+      createOrReplaceWorkspace.mockRejectedValueOnce(
+        new Error(
+          'Could not create workspace: Mirage said 400 mounts./repos/demo.config.token: cannot fetch from op',
+        ),
+      );
+      await service.start();
+      expect(service.status()).toMatchObject({
+        state: 'unavailable',
+        reason: expect.stringContaining('cannot fetch from op'),
+      });
+    });
   });
 });

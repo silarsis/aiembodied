@@ -43,10 +43,14 @@ const initial: TerminalConfig = {
     { name: 'home-echo', hostPath: 'C:\\t\\home\\echo', mountPath: '/home/echo', readOnly: false },
     { name: 'shared', hostPath: 'C:\\t\\shared', mountPath: '/shared', readOnly: false },
   ],
-  characters: [{ avatarId: 'echo', preset: 'helper', places: ['home-echo', 'shared'] }],
+  vault: 'bot',
+  systems: [],
+  characters: [
+    { avatarId: 'echo', preset: 'helper', places: ['home-echo', 'shared'], systems: [] },
+  ],
 };
 
-function terminalBridge(config: TerminalConfig = initial) {
+function terminalBridge(config: TerminalConfig = initial, vaultToken = true) {
   let current = config;
   const view = (): TerminalView => ({
     config: current,
@@ -56,6 +60,7 @@ function terminalBridge(config: TerminalConfig = initial) {
       { id: 'sage', name: 'Sage' },
     ],
     homeBase: 'C:\\Documents\\aiembodied-terminal\\home',
+    vaultToken,
   });
   const api = {
     get: vi.fn(async () => view()),
@@ -68,7 +73,7 @@ function terminalBridge(config: TerminalConfig = initial) {
         ...current,
         characters: [
           ...current.characters,
-          { avatarId, preset: 'helper', places: [`home-${avatarId}`, 'shared'] },
+          { avatarId, preset: 'helper', places: [`home-${avatarId}`, 'shared'], systems: [] },
         ],
       };
       return view();
@@ -112,7 +117,9 @@ describe('Terminal page', () => {
     await waitFor(() =>
       expect(api.set).toHaveBeenCalledWith({
         ...initial,
-        characters: [{ avatarId: 'echo', preset: 'look', places: ['home-echo', 'shared'] }],
+        characters: [
+          { avatarId: 'echo', preset: 'look', places: ['home-echo', 'shared'], systems: [] },
+        ],
       }),
     );
 
@@ -122,7 +129,12 @@ describe('Terminal page', () => {
       expect(api.set).toHaveBeenLastCalledWith(
         expect.objectContaining({
           characters: expect.arrayContaining([
-            { avatarId: 'sage', preset: 'trusted', places: ['home-sage', 'shared'] },
+            {
+              avatarId: 'sage',
+              preset: 'trusted',
+              places: ['home-sage', 'shared'],
+              systems: [],
+            },
           ]),
         }),
       ),
@@ -136,7 +148,7 @@ describe('Terminal page', () => {
     await waitFor(() =>
       expect(api.set).toHaveBeenCalledWith({
         ...initial,
-        characters: [{ avatarId: 'echo', preset: 'helper', places: ['home-echo'] }],
+        characters: [{ avatarId: 'echo', preset: 'helper', places: ['home-echo'], systems: [] }],
       }),
     );
     fireEvent.change(screen.getByLabelText('Echo'), { target: { value: 'off' } });
@@ -174,10 +186,183 @@ describe('Terminal page', () => {
     await waitFor(() =>
       expect(api.set).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          characters: [{ avatarId: 'echo', preset: 'helper', places: ['home-echo'] }],
+          characters: [{ avatarId: 'echo', preset: 'helper', places: ['home-echo'], systems: [] }],
         }),
       ),
     );
+  });
+
+  describe('Systems', () => {
+    const github = {
+      name: 'github',
+      kind: 'github' as const,
+      item: 'GitHub',
+      field: 'credential',
+      repos: [{ owner: 'octo', repo: 'demo', mountPath: '/repos/demo' }],
+    };
+    const withGithub: TerminalConfig = { ...initial, systems: [github] };
+
+    it('is between Places and Characters, with the vault and the token found', async () => {
+      render(<TerminalSettings api={terminalBridge()} />);
+      const places = await screen.findByText('Places');
+      const systems = screen.getByText('Systems', { selector: '.modelsDialog__group' });
+      const characters = screen.getByText('Characters');
+      expect(
+        places.compareDocumentPosition(systems) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        systems.compareDocumentPosition(characters) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(screen.getByLabelText('Vault')).toHaveProperty('value', 'bot');
+      expect(screen.getByText('1Password token found in .env')).toBeTruthy();
+    });
+
+    it('says what to do when the token is missing', async () => {
+      render(<TerminalSettings api={terminalBridge(initial, false)} />);
+      expect(
+        await screen.findByText(
+          'Add OP_SERVICE_ACCOUNT_TOKEN to .env and restart the app to use systems',
+        ),
+      ).toBeTruthy();
+    });
+
+    it('saves the vault name when it is changed', async () => {
+      const api = terminalBridge();
+      render(<TerminalSettings api={api} />);
+      const vault = await screen.findByLabelText('Vault');
+      fireEvent.change(vault, { target: { value: 'agents' } });
+      fireEvent.blur(vault);
+      await waitFor(() => expect(api.set).toHaveBeenCalledWith({ ...initial, vault: 'agents' }));
+      expect(await screen.findByText(/terminal restarts to use the new systems/)).toBeTruthy();
+    });
+
+    it('adds GitHub with a unique name', async () => {
+      const api = terminalBridge();
+      render(<TerminalSettings api={api} />);
+      fireEvent.click(await screen.findByText('Add GitHub'));
+      await waitFor(() =>
+        expect(api.set).toHaveBeenLastCalledWith({
+          ...initial,
+          systems: [{ ...github, repos: [] }],
+        }),
+      );
+      fireEvent.click(screen.getByText('Add GitHub'));
+      await waitFor(() =>
+        expect(api.set).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            systems: [
+              expect.objectContaining({ name: 'github' }),
+              expect.objectContaining({ name: 'github-2', item: 'GitHub', field: 'credential' }),
+            ],
+          }),
+        ),
+      );
+    });
+
+    it('removes a system together with its grants', async () => {
+      const api = terminalBridge({
+        ...withGithub,
+        characters: [{ ...initial.characters[0], systems: ['github'] }],
+      });
+      render(<TerminalSettings api={api} />);
+      fireEvent.click(await screen.findByText('Remove system github'));
+      await waitFor(() =>
+        expect(api.set).toHaveBeenCalledWith({
+          ...initial,
+          characters: [{ ...initial.characters[0], systems: [] }],
+        }),
+      );
+    });
+
+    it('edits the item and field, adds a repository with a default mount path, and removes it', async () => {
+      const api = terminalBridge(withGithub);
+      render(<TerminalSettings api={api} />);
+      const item = await screen.findByLabelText('1Password item');
+      fireEvent.change(item, { target: { value: 'GitHub bot' } });
+      fireEvent.blur(item);
+      await waitFor(() =>
+        expect(api.set).toHaveBeenLastCalledWith({
+          ...withGithub,
+          systems: [{ ...github, item: 'GitHub bot' }],
+        }),
+      );
+
+      const add = screen.getByRole('group', { name: 'Add a repository' });
+      fireEvent.change(within(add).getByLabelText('New repository owner'), {
+        target: { value: 'acme' },
+      });
+      fireEvent.change(within(add).getByLabelText('New repository name'), {
+        target: { value: 'tools' },
+      });
+      fireEvent.change(within(add).getByLabelText('New repository ref'), {
+        target: { value: 'dev' },
+      });
+      fireEvent.click(within(add).getByText('Add repo'));
+      await waitFor(() =>
+        expect(api.set).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            systems: [
+              {
+                ...github,
+                item: 'GitHub bot',
+                repos: [
+                  github.repos[0],
+                  { owner: 'acme', repo: 'tools', ref: 'dev', mountPath: '/repos/tools' },
+                ],
+              },
+            ],
+          }),
+        ),
+      );
+
+      fireEvent.click(screen.getByLabelText('Remove repository octo/demo'));
+      await waitFor(() =>
+        expect(api.set).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            systems: [
+              expect.objectContaining({ repos: [expect.objectContaining({ repo: 'tools' })] }),
+            ],
+          }),
+        ),
+      );
+    });
+
+    it('does not offer a repository whose mount path is taken', async () => {
+      render(<TerminalSettings api={terminalBridge(withGithub)} />);
+      const add = await screen.findByRole('group', { name: 'Add a repository' });
+      fireEvent.change(within(add).getByLabelText('New repository owner'), {
+        target: { value: 'acme' },
+      });
+      fireEvent.change(within(add).getByLabelText('New repository name'), {
+        target: { value: 'demo' },
+      });
+      expect(within(add).getByText('Add repo')).toHaveProperty('disabled', true);
+    });
+
+    it('grants and takes back a system from a character with a checkbox', async () => {
+      const api = terminalBridge(withGithub);
+      render(<TerminalSettings api={api} />);
+      fireEvent.click(await screen.findByLabelText('Echo uses github'));
+      await waitFor(() =>
+        expect(api.set).toHaveBeenCalledWith({
+          ...withGithub,
+          characters: [{ ...initial.characters[0], systems: ['github'] }],
+        }),
+      );
+      fireEvent.click(screen.getByLabelText('Echo uses github'));
+      await waitFor(() =>
+        expect(api.set).toHaveBeenLastCalledWith({
+          ...withGithub,
+          characters: [{ ...initial.characters[0], systems: [] }],
+        }),
+      );
+    });
+
+    it('offers no system checkboxes while there are no systems', async () => {
+      render(<TerminalSettings api={terminalBridge()} />);
+      await screen.findByLabelText('Echo sees shared');
+      expect(screen.queryByText('Systems:')).toBeNull();
+    });
   });
 
   it('runs a command as a character, shows the output and reads the recent commands again', async () => {

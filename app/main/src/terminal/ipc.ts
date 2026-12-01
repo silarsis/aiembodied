@@ -21,13 +21,20 @@ const RECENT_SEARCH_LIMIT = 200;
 export interface TerminalIpcOptions {
   handle: HandleIpc;
   manager: Pick<ConfigManager, 'getTerminal' | 'setTerminal'>;
-  service: Pick<TerminalService, 'status' | 'apply' | 'restart'>;
+  service: Pick<TerminalService, 'status' | 'apply' | 'restart' | 'vaultTokenSet'>;
   registry: Pick<ToolRegistry, 'execute'>;
   avatars: () => { id: string; name: string }[];
   /** Null in a process that has no diagnostics store. */
   diagnostics: Pick<DiagnosticsService, 'snapshot'> | null;
   /** The person's Documents folder: each character's home is made under it. */
   documentsPath: string;
+}
+
+function systemsOf(value: unknown): { systems?: string[] } {
+  const names = Array.isArray(value)
+    ? value.filter((name): name is string => typeof name === 'string')
+    : [];
+  return names.length > 0 ? { systems: names } : {};
 }
 
 export function registerTerminalIpc(options: TerminalIpcOptions): void {
@@ -39,6 +46,7 @@ export function registerTerminalIpc(options: TerminalIpcOptions): void {
     status: service.status(),
     avatars: avatars().map(({ id, name }) => ({ id, name })),
     homeBase,
+    vaultToken: service.vaultTokenSet(),
   });
   const save = async (next: unknown): Promise<TerminalView> => {
     await manager.setTerminal(next);
@@ -70,7 +78,7 @@ export function registerTerminalIpc(options: TerminalIpcOptions): void {
       places,
       characters: [
         ...config.characters,
-        { avatarId, preset: 'helper', places: [home, ...visible] },
+        { avatarId, preset: 'helper', places: [home, ...visible], systems: [] },
       ],
     });
   });
@@ -105,6 +113,7 @@ export function registerTerminalIpc(options: TerminalIpcOptions): void {
         command: String(record.attributes.command ?? ''),
         commandOutcome: String(record.attributes.commandOutcome ?? ''),
         ...(record.durationMs === undefined ? {} : { durationMs: record.durationMs }),
+        ...systemsOf(record.attributes.systems),
       }));
   });
   handle('terminal:pick-folder', async () => {
