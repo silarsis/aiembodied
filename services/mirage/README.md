@@ -6,7 +6,7 @@ it. See [docs/features/terminal.md](../../docs/features/terminal.md) for how the
 container start script and the tests of the workspace config the app builds.
 
 - Port: **8765** (bound to `127.0.0.1`), API `/v1/...`, bearer token.
-- Runs in a container: `ghcr.io/astral-sh/uv:python3.12-bookworm-slim` with `uv run --with "mirage-ai[monty]==0.1.0"
+- Runs in a container: `ghcr.io/astral-sh/uv:python3.12-bookworm-slim` with `uv run --with "mirage-ai[monty,1password]==0.1.0"
   uvicorn mirage.server.daemon:app --host 0.0.0.0 --port 8765`. wslc is used when installed, else Docker.
 - The app starts it itself on Windows. By hand:
 
@@ -27,7 +27,9 @@ $env:MIRAGE_AUTH_TOKEN = '<token>'
 | `-Runtime` | `auto` (env `MIRAGE_RUNTIME`) | `auto`, `wslc` or `docker` |
 
 Environment: `MIRAGE_AUTH_TOKEN` (required, the daemon token; passed in through a temporary env file that is deleted
-afterwards), `MIRAGE_RUNTIME`. Inside the container `MIRAGE_AUTH_MODE=token`, `MIRAGE_HOME=/mirage` and
+afterwards), `MIRAGE_RUNTIME`, and `OP_SERVICE_ACCOUNT_TOKEN` (optional, a read-only 1Password service account; goes in
+the same env file, and lets the daemon resolve the `op://` pointers of GitHub systems; the `1password` extra installs
+its SDK). Inside the container `MIRAGE_AUTH_MODE=token`, `MIRAGE_HOME=/mirage` and
 `UV_CACHE_DIR=/uvcache`; the volumes `aiembodied-mirage-home` (workspaces, which survive a restart) and
 `aiembodied-mirage-uv` (package cache) keep state. After a container restart the workspace comes back `stopped`;
 `POST /v1/workspaces/{id}/start` starts it (the app does this).
@@ -44,9 +46,11 @@ The app side reads `MIRAGE_URL` (default `http://127.0.0.1:8765`) and keeps the 
 
 ## Tests
 
-`tests/test_workspace.py` starts a real daemon with uvicorn on a free port and checks the workspace in
+`tests/test_github.py` does the same for `tests/fixtures/workspace-github.json` through `tests/fake_op_daemon.py`, a
+launcher that replaces the 1Password client with a stub, and checks that no secret reaches an avatar or a file. It
+needs the `1password` extra. `tests/test_workspace.py` starts a real daemon with uvicorn on a free port and checks the workspace in
 `tests/fixtures/workspace.json` through the HTTP API. That fixture is the TypeScript builder's output for a fixed config;
-`app/main/tests/terminal/workspace.test.ts` fails when the builder and the fixture differ. To refresh it, build the
+`app/main/tests/terminal/workspace.test.ts` fails when the builder and the fixtures differ. To refresh it, build the
 workspace for `app/main/tests/terminal/fixed-config.ts` and write it as JSON.
 
 ```powershell

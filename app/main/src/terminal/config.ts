@@ -6,13 +6,21 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import {
   TERMINAL_PRESETS,
+  TERMINAL_SYSTEM_KINDS,
   type TerminalCharacter,
   type TerminalConfig,
   type TerminalPlace,
   type TerminalPreset,
+  type TerminalRepo,
+  type TerminalSystem,
 } from '../shared/terminal/types.js';
 
 const PLACE_NAME_PATTERN = /^[a-z0-9-]+$/;
+const DEFAULT_VAULT = 'bot';
+const DEFAULT_FIELD = 'credential';
+/** What GitHub allows in an owner or repository name; a ref may also have slashes (`feature/x`). */
+const GITHUB_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
+const GITHUB_REF_PATTERN = /^[A-Za-z0-9._/-]+$/;
 /** The terminal's own scratch memory. */
 const RESERVED_MOUNT_PATHS = new Set(['/', '/scratch']);
 
@@ -35,7 +43,52 @@ function isMountPath(value: string): boolean {
   );
 }
 
-/** Keep only well-formed places and characters; duplicates are dropped. Returns undefined when there is no terminal section. */
+/** A vault or item title goes into an `op://vault/item` pointer, so it can't hold a slash. */
+function isPointerPart(value: string): boolean {
+  return !value.includes('/');
+}
+
+function isGithubName(value: string): boolean {
+  return GITHUB_NAME_PATTERN.test(value) && !/^\.+$/.test(value);
+}
+
+function sanitizeRepos(input: unknown, taken: Set<string>): TerminalRepo[] {
+  const repos: TerminalRepo[] = [];
+  for (const entry of Array.isArray(input) ? input : []) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const item = entry as Record<string, unknown>;
+    const owner = text(item.owner);
+    const repo = text(item.repo);
+    const ref = text(item.ref);
+    const mountPath = text(item.mountPath);
+    if (!owner || !isGithubName(owner) || !repo || !isGithubName(repo)) continue;
+    if (ref !== undefined && (!GITHUB_REF_PATTERN.test(ref) || ref.includes('..'))) continue;
+    if (!mountPath || !isMountPath(mountPath) || taken.has(mountPath)) continue;
+    taken.add(mountPath);
+    repos.push({ owner, repo, ...(ref === undefined ? {} : { ref }), mountPath });
+  }
+  return repos;
+}
+
+function sanitizeSystems(input: unknown, mountPaths: Set<string>): TerminalSystem[] {
+  const names = new Set<string>();
+  const systems: TerminalSystem[] = [];
+  for (const entry of Array.isArray(input) ? input : []) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const item = entry as Record<string, unknown>;
+    const name = text(item.name);
+    const kind = TERMINAL_SYSTEM_KINDS.find((known) => known === item.kind);
+    const title = text(item.item);
+    const field = text(item.field) ?? DEFAULT_FIELD;
+    if (!name || !PLACE_NAME_PATTERN.test(name) || names.has(name)) continue;
+    if (!kind || !title || !isPointerPart(title)) continue;
+    names.add(name);
+    systems.push({ name, kind, item: title, field, repos: sanitizeRepos(item.repos, mountPaths) });
+  }
+  return systems;
+}
+
+/** Keep only well-formed places, systems and characters; duplicates are dropped. Returns undefined when there is no terminal section. */
 export function sanitizeTerminalConfig(input: unknown): TerminalConfig | undefined {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined;
   const record = input as Record<string, unknown>;
@@ -54,6 +107,9 @@ export function sanitizeTerminalConfig(input: unknown): TerminalConfig | undefin
     mountPaths.add(mountPath);
     places.push({ name, hostPath, mountPath, readOnly: item.readOnly === true });
   }
+  const vault = text(record.vault);
+  const systems = sanitizeSystems(record.systems, mountPaths);
+  const systemNames = new Set(systems.map((system) => system.name));
   const avatarIds = new Set<string>();
   const characters: TerminalCharacter[] = [];
   for (const entry of Array.isArray(record.characters) ? record.characters : []) {
@@ -63,13 +119,28 @@ export function sanitizeTerminalConfig(input: unknown): TerminalConfig | undefin
     if (!avatarId || avatarIds.has(avatarId)) continue;
     avatarIds.add(avatarId);
     const own = Array.isArray(item.places) ? item.places.map(text) : [];
+    const granted = Array.isArray(item.systems) ? item.systems.map(text) : [];
     characters.push({
       avatarId,
       preset: presetOf(item.preset),
       places: [...new Set(own.filter((name): name is string => !!name && names.has(name)))],
+      systems: [
+        ...new Set(granted.filter((name): name is string => !!name && systemNames.has(name))),
+      ],
     });
   }
-  return { enabled: record.enabled === true, places, characters };
+  return {
+    enabled: record.enabled === true,
+    places,
+    vault: vault !== undefined && isPointerPart(vault) ? vault : DEFAULT_VAULT,
+    systems,
+    characters,
+  };
+}
+
+/** No terminal section yet: off, with nothing configured. */
+export function emptyTerminalConfig(): TerminalConfig {
+  return { enabled: false, places: [], vault: DEFAULT_VAULT, systems: [], characters: [] };
 }
 
 export interface TerminalSeedOptions {
@@ -112,7 +183,16 @@ export function seedTerminalConfig(options: TerminalSeedOptions): TerminalConfig
   return {
     enabled: options.platform === 'win32',
     places,
-    characters: [{ avatarId: 'echo', preset: 'helper', places: places.map((place) => place.name) }],
+    vault: DEFAULT_VAULT,
+    systems: [],
+    characters: [
+      {
+        avatarId: 'echo',
+        preset: 'helper',
+        places: places.map((place) => place.name),
+        systems: [],
+      },
+    ],
   };
 }
 

@@ -96,7 +96,7 @@
         }
       },
       "vars": {
-        "hide": ["MIRAGE_*"]
+        "hide": ["MIRAGE_*", "OP_*"]
       },
       "processes": {
         "max": 8
@@ -134,7 +134,7 @@
         }
       },
       "vars": {
-        "hide": ["MIRAGE_*"]
+        "hide": ["MIRAGE_*", "OP_*"]
       },
       "processes": {
         "max": 8

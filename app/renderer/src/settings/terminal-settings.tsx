@@ -1,6 +1,7 @@
 /**
  * The Terminal page of the Models and servers pop-up: the terminal service, the folders (places)
- * the avatars can see, each character's preset, a way to try a command, and the recent commands.
+ * the avatars can see, the outside systems they may use, each character's preset, a way to try a
+ * command, and the recent commands.
  */
 import { useState } from 'react';
 import type {
@@ -13,6 +14,7 @@ import type {
   TerminalPreset,
   TerminalStatus,
 } from '../../../main/src/shared/terminal/types.js';
+import { TerminalSystems } from './terminal-systems.js';
 import { useRecentCommands, useTerminalView } from './use-terminal-settings.js';
 
 type PresetChoice = TerminalPreset | 'off';
@@ -284,6 +286,20 @@ export function TerminalSettings({ api }: { api: TerminalBridge }) {
       PLACES_CHANGED,
     );
   };
+  const toggleSystem = (avatarId: string, name: string, granted: boolean) =>
+    save({
+      ...config,
+      characters: config.characters.map((character) =>
+        character.avatarId === avatarId
+          ? {
+              ...character,
+              systems: granted
+                ? [...character.systems, name]
+                : character.systems.filter((own) => own !== name),
+            }
+          : character,
+      ),
+    });
   const choosePreset = (avatarId: string, choice: PresetChoice) => {
     const existing = config.characters.find((character) => character.avatarId === avatarId);
     if (choice === 'off') {
@@ -332,8 +348,8 @@ export function TerminalSettings({ api }: { api: TerminalBridge }) {
         <span className="modelsDialog__group">Setup</span>
         <h3 id="terminal-title">Terminal</h3>
         <p className="kiosk__helper">
-          A virtual terminal where characters read and write their own files. It has no network and
-          runs no programs from this PC.
+          A virtual terminal where characters read and write their own files. It runs no programs
+          from this PC, and reaches the network only for systems you give a character below.
         </p>
       </div>
       {error ? (
@@ -414,6 +430,8 @@ export function TerminalSettings({ api }: { api: TerminalBridge }) {
         />
       </div>
 
+      <TerminalSystems config={config} vaultToken={view.vaultToken} disabled={busy} onSave={save} />
+
       <div className="modelsDialog__list">
         <span className="modelsDialog__group">Characters</span>
         {view.avatars.map((avatar) => {
@@ -465,6 +483,25 @@ export function TerminalSettings({ api }: { api: TerminalBridge }) {
                         }
                       />{' '}
                       {place.name}
+                    </label>
+                  ))}
+                </div>
+              ) : null}
+              {entry && config.systems.length ? (
+                <div className="modelsDialog__actions">
+                  <span>Systems:</span>
+                  {config.systems.map((system) => (
+                    <label key={system.name}>
+                      <input
+                        type="checkbox"
+                        checked={entry.systems.includes(system.name)}
+                        disabled={busy}
+                        aria-label={`${avatar.name} uses ${system.name}`}
+                        onChange={(event) =>
+                          toggleSystem(avatar.id, system.name, event.target.checked)
+                        }
+                      />{' '}
+                      {system.name}
                     </label>
                   ))}
                 </div>

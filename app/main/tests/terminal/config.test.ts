@@ -26,7 +26,9 @@ describe('sanitizeTerminalConfig', () => {
     ).toEqual({
       enabled: true,
       places: [place, { ...place, name: 'docs', mountPath: '/docs', readOnly: true }],
-      characters: [{ avatarId: 'echo', preset: 'helper', places: ['shared', 'docs'] }],
+      vault: 'bot',
+      systems: [],
+      characters: [{ avatarId: 'echo', preset: 'helper', places: ['shared', 'docs'], systems: [] }],
     });
   });
 
@@ -84,8 +86,88 @@ describe('sanitizeTerminalConfig', () => {
     });
     expect(result?.enabled).toBe(false);
     expect(result?.characters).toEqual([
-      { avatarId: 'echo', preset: 'helper', places: ['shared'] },
+      { avatarId: 'echo', preset: 'helper', places: ['shared'], systems: [] },
     ]);
+  });
+
+  describe('systems', () => {
+    const repo = { owner: 'octo', repo: 'demo', mountPath: '/repos/demo' };
+    const github = {
+      name: 'github',
+      kind: 'github',
+      item: 'GitHub',
+      field: 'credential',
+      repos: [repo],
+    };
+    const sanitize = (record: Record<string, unknown>) =>
+      sanitizeTerminalConfig({ enabled: true, places: [place], characters: [], ...record });
+
+    it("defaults the vault, the systems and each character's grants", () => {
+      const result = sanitize({ characters: [{ avatarId: 'echo', places: [] }] });
+      expect(result?.vault).toBe('bot');
+      expect(result?.systems).toEqual([]);
+      expect(result?.characters[0].systems).toEqual([]);
+    });
+
+    it("keeps a well-formed system, its repositories and a character's grants", () => {
+      const result = sanitize({
+        vault: 'agents',
+        systems: [{ ...github, repos: [{ ...repo, ref: 'feature/x' }] }],
+        characters: [{ avatarId: 'echo', places: [], systems: ['github', 'github', 'gone', 3] }],
+      });
+      expect(result?.vault).toBe('agents');
+      expect(result?.systems).toEqual([{ ...github, repos: [{ ...repo, ref: 'feature/x' }] }]);
+      expect(result?.characters[0].systems).toEqual(['github']);
+    });
+
+    it('defaults the field to credential, and drops unknown kinds and malformed systems', () => {
+      const result = sanitize({
+        systems: [
+          { ...github, field: undefined },
+          { ...github, name: 'gitlab', kind: 'gitlab' },
+          { ...github, name: 'Upper' },
+          { ...github, name: 'github' },
+          { ...github, name: 'no-item', item: '' },
+          { ...github, name: 'slash', item: 'a/b' },
+          'junk',
+        ],
+      });
+      expect(result?.systems.map((system) => [system.name, system.field])).toEqual([
+        ['github', 'credential'],
+      ]);
+    });
+
+    it('falls back to the default vault for a name that cannot be in a pointer', () => {
+      expect(sanitize({ vault: 'a/b' })?.vault).toBe('bot');
+    });
+
+    it('drops repositories with unsafe names or refs, and mount paths that clash', () => {
+      const result = sanitize({
+        systems: [
+          {
+            ...github,
+            repos: [
+              repo,
+              { ...repo, owner: 'bad owner', mountPath: '/repos/a' },
+              { ...repo, repo: '..', mountPath: '/repos/b' },
+              { ...repo, repo: 'x/y', mountPath: '/repos/c' },
+              { ...repo, ref: 'a b', mountPath: '/repos/d' },
+              { ...repo, ref: '../x', mountPath: '/repos/e' },
+              { ...repo, mountPath: '/shared' },
+              { ...repo, mountPath: '/repos/demo' },
+              { ...repo, mountPath: 'relative' },
+              { ...repo, mountPath: '/scratch' },
+              { ...repo, ref: 'v1.2/rc-3_x', mountPath: '/repos/ok' },
+            ],
+          },
+          { ...github, name: 'other', repos: [{ ...repo, mountPath: '/repos/demo' }] },
+        ],
+      });
+      expect(result?.systems.map((system) => system.repos.map((one) => one.mountPath))).toEqual([
+        ['/repos/demo', '/repos/ok'],
+        [],
+      ]);
+    });
   });
 });
 
@@ -106,8 +188,11 @@ describe('seedTerminalConfig', () => {
         avatarId: 'echo',
         preset: 'helper',
         places: ['home-echo', 'shared', 'repo-docs', 'repo-main-src'],
+        systems: [],
       },
     ]);
+    expect(seed.vault).toBe('bot');
+    expect(seed.systems).toEqual([]);
     expect(sanitizeTerminalConfig(seed)).toEqual(seed);
   });
 
@@ -186,7 +271,9 @@ describe('ConfigManager terminal settings', () => {
     const next = {
       enabled: true,
       places: [place],
-      characters: [{ avatarId: 'bob', preset: 'look', places: ['shared'] }],
+      vault: 'bot',
+      systems: [],
+      characters: [{ avatarId: 'bob', preset: 'look', places: ['shared'], systems: [] }],
     };
     const returned = await configManager.setTerminal(next);
     expect(saved().terminal).toEqual(next);

@@ -9,8 +9,42 @@ export const FIXED_CONFIG: TerminalConfig = {
     { name: 'repo-docs', hostPath: 'C:\\r\\docs', mountPath: '/repo/docs', readOnly: true },
     { name: 'secret', hostPath: 'C:\\t\\secret', mountPath: '/secret', readOnly: false },
   ],
+  vault: 'bot',
+  systems: [],
   characters: [
-    { avatarId: 'echo', preset: 'helper', places: ['home-echo', 'shared', 'repo-docs'] },
-    { avatarId: 'bob', preset: 'look', places: ['shared'] },
+    {
+      avatarId: 'echo',
+      preset: 'helper',
+      places: ['home-echo', 'shared', 'repo-docs'],
+      systems: [],
+    },
+    { avatarId: 'bob', preset: 'look', places: ['shared'], systems: [] },
+  ],
+};
+
+/**
+ * The config behind services/mirage/tests/fixtures/workspace-github.json: FIXED_CONFIG with a
+ * GitHub system in the vault, granted to echo (helper) and ivy (look) and not to bob.
+ */
+export const GITHUB_CONFIG: TerminalConfig = {
+  ...FIXED_CONFIG,
+  systems: [
+    {
+      name: 'github',
+      kind: 'github',
+      item: 'GitHub',
+      field: 'credential',
+      repos: [{ owner: 'octo', repo: 'demo', ref: 'main', mountPath: '/repos/demo' }],
+    },
+  ],
+  characters: [
+    {
+      avatarId: 'echo',
+      preset: 'helper',
+      places: ['home-echo', 'shared', 'repo-docs'],
+      systems: ['github'],
+    },
+    { avatarId: 'bob', preset: 'look', places: ['shared'], systems: [] },
+    { avatarId: 'ivy', preset: 'look', places: ['shared'], systems: ['github'] },
   ],
 };

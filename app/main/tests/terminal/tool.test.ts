@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApprovalBroker } from '../../src/tools/approvals.js';
 import { ToolRegistry } from '../../src/tools/tool-registry.js';
+import type { TerminalConfig } from '../../src/shared/terminal/types.js';
 import type { TerminalClient } from '../../src/terminal/terminal-service.js';
 import { createTerminalTool } from '../../src/terminal/tool.js';
-import { FIXED_CONFIG } from './fixed-config.js';
+import { normalizeRecord } from '../../src/diagnostics/diagnostic-record.js';
+import { FIXED_CONFIG, GITHUB_CONFIG } from './fixed-config.js';
 
 const TERMINAL_TOOL_ID = 'terminal:terminal';
 const ASK =
@@ -11,7 +13,7 @@ const ASK =
 
 function setup(
   replies: Array<{ text: string; isError: boolean }>,
-  options: { down?: boolean } = {},
+  options: { down?: boolean; config?: TerminalConfig } = {},
 ) {
   const shell = vi.fn(async () => replies.shift() ?? { text: '', isError: false });
   const client = {
@@ -23,7 +25,7 @@ function setup(
   const broker = new ApprovalBroker({ registry, logger: { info: vi.fn(), warn: vi.fn() } });
   const logger = { info: vi.fn(), warn: vi.fn() };
   const tool = createTerminalTool({
-    config: () => FIXED_CONFIG,
+    config: () => options.config ?? FIXED_CONFIG,
     client: () => (options.down ? null : client),
     unavailableReason: () => 'Docker is not running.',
     recover: async () => null,
@@ -187,5 +189,48 @@ describe('the terminal tool', () => {
     expect(result).toMatchObject({ success: false, error: 'That approval is not known.' });
     expect(client.answerAsk).not.toHaveBeenCalled();
     expect(client.shell).not.toHaveBeenCalled();
+  });
+
+  describe('logging the systems a line touched', () => {
+    const lineFor = async (avatarId: string, command: string) => {
+      const { registry, logger } = setup([{ text: 'ok\n', isError: false }], {
+        config: GITHUB_CONFIG,
+      });
+      await registry.execute(TERMINAL_TOOL_ID, { command }, { avatarId });
+      return logger.info.mock.calls[0][1] as Record<string, unknown>;
+    };
+
+    it('names the granted system when gh is a command word or a path is under a repo mount', async () => {
+      for (const command of [
+        'gh pr list',
+        'cd /tmp && gh issue view 3',
+        'echo x | gh api /user',
+        'sh -c "gh pr list"',
+        'cat /repos/demo/README.md',
+        'ls /repos/demo',
+      ]) {
+        expect((await lineFor('echo', command)).systems, command).toEqual(['github']);
+      }
+    });
+
+    it('leaves the field out when the line touched no system', async () => {
+      for (const command of ['ls /home/echo', 'echo ghost', 'cat /repos/demo2/x', 'cat /home/gh']) {
+        expect(await lineFor('echo', command), command).not.toHaveProperty('systems');
+      }
+    });
+
+    it('does not name a system the character is not granted', async () => {
+      expect(await lineFor('bob', 'gh pr list')).not.toHaveProperty('systems');
+    });
+
+    it('keeps the field through the diagnostics store', async () => {
+      const data = await lineFor('echo', 'gh pr list');
+      const stored = normalizeRecord(
+        { level: 'info', message: 'Terminal: command ran', ...data },
+        { sourceId: 'app' },
+        1,
+      );
+      expect(stored?.data.attributes).toMatchObject({ systems: ['github'] });
+    });
   });
 });
