@@ -22,6 +22,23 @@ const ASK_PATTERN = /requires approval: (.*) \(ask ([0-9a-f]+)\)/;
 
 type Logger = Pick<TerminalLogger, 'info' | 'warn'>;
 type Outcome = 'ran' | 'error' | 'ask';
+type LoggedOutcome = Outcome | 'failed' | 'unavailable' | 'refused';
+/**
+ * The diagnostics store accepts only its own outcome words and drops any other record whole, so
+ * each line carries the store's word as `outcome` and the terminal's own as `commandOutcome`.
+ */
+const STORE_OUTCOME: Record<LoggedOutcome, 'succeeded' | 'failed' | 'waiting'> = {
+  ran: 'succeeded',
+  error: 'failed',
+  ask: 'waiting',
+  failed: 'failed',
+  unavailable: 'failed',
+  refused: 'failed',
+};
+const outcomeFields = (outcome: LoggedOutcome) => ({
+  outcome: STORE_OUTCOME[outcome],
+  commandOutcome: outcome,
+});
 
 /** What one run of a line came to, for the model (`text`) and for the log. */
 interface RunResult {
@@ -168,7 +185,7 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
         {
           ...fields,
           ...(result.askId === undefined ? {} : { askId: result.askId, reason: result.reason }),
-          outcome,
+          ...outcomeFields(outcome),
           durationMs: Date.now() - startedAt,
           isError: outcome !== 'ran',
           outputChars: result.output.length,
@@ -185,7 +202,7 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
         down ? 'command not run, the terminal is unavailable' : 'command failed',
         {
           ...fields,
-          outcome: down ? 'unavailable' : 'failed',
+          ...outcomeFields(down ? 'unavailable' : 'failed'),
           durationMs: Date.now() - startedAt,
           isError: true,
           outputChars: 0,
@@ -244,7 +261,7 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
         terminalLog(deps.logger, 'warn', 'command refused, the avatar has no terminal', {
           avatarId,
           command: cut(command, MAX_LOGGED_COMMAND_CHARS),
-          outcome: 'refused',
+          ...outcomeFields('refused'),
         });
         throw new Error(`${avatarId} has no terminal.`);
       }

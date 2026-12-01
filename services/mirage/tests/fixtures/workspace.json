@@ -4,28 +4,28 @@
       "vfs": "disk",
       "mode": "exec",
       "config": {
-        "root": "/places/home-echo"
+        "root": "/places/home-echo/echo"
       }
     },
     "/shared": {
       "vfs": "disk",
       "mode": "exec",
       "config": {
-        "root": "/places/shared"
+        "root": "/places/shared/shared"
       }
     },
     "/repo/docs": {
       "vfs": "disk",
       "mode": "read",
       "config": {
-        "root": "/places/repo-docs"
+        "root": "/places/repo-docs/docs"
       }
     },
     "/secret": {
       "vfs": "disk",
       "mode": "exec",
       "config": {
-        "root": "/places/secret"
+        "root": "/places/secret/secret"
       }
     },
     "/scratch": {

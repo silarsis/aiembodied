@@ -30,10 +30,10 @@ def _free_port() -> int:
 @pytest.fixture(scope="module")
 def places(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("places")
-    for name in ("home-echo", "shared", "repo-docs", "secret"):
-        (root / name).mkdir()
-    (root / "repo-docs" / "readme.txt").write_text("read me\n")
-    (root / "secret" / "key.txt").write_text("hidden\n")
+    for folder in ("home-echo/echo", "shared/shared", "repo-docs/docs", "secret/secret"):
+        (root / folder).mkdir(parents=True)
+    (root / "repo-docs" / "docs" / "readme.txt").write_text("read me\n")
+    (root / "secret" / "secret" / "key.txt").write_text("hidden\n")
     return root
 
 
@@ -76,7 +76,8 @@ def workspace(daemon: httpx.Client, places: Path) -> httpx.Client:
     config = json.loads(FIXTURE.read_text())
     for mount in config["mounts"].values():
         if mount["vfs"] == "disk":
-            mount["config"]["root"] = str(places / Path(mount["config"]["root"]).name)
+            # /places/<name>/<leaf> in the container; the test folders are <places>/<name>/<leaf>.
+            mount["config"]["root"] = str(places / Path(mount["config"]["root"]).relative_to("/places"))
     created = daemon.post("/v1/workspaces", json={"id": WORKSPACE, "config": config})
     assert created.status_code == 201, created.text
     for session, profile in (("echo", "avatar-echo"), ("bob", "avatar-bob"), ("anyone", None)):
@@ -110,13 +111,13 @@ def test_writing_in_home_works(workspace: httpx.Client, places: Path) -> None:
     text, is_error = run(workspace, "echo", "echo hello > note.txt && cat /home/echo/note.txt")
     assert text.strip() == "hello"
     assert not is_error
-    assert (places / "home-echo" / "note.txt").read_text().strip() == "hello"
+    assert (places / "home-echo" / "echo" / "note.txt").read_text().strip() == "hello"
 
 
 def test_writing_in_a_read_only_place_fails(workspace: httpx.Client, places: Path) -> None:
     _, is_error = run(workspace, "echo", "echo x > /repo/docs/new.txt")
     assert is_error
-    assert not (places / "repo-docs" / "new.txt").exists()
+    assert not (places / "repo-docs" / "docs" / "new.txt").exists()
     text, _ = run(workspace, "echo", "cat /repo/docs/readme.txt")
     assert text.strip() == "read me"
 
@@ -128,7 +129,7 @@ def test_python_runs(workspace: httpx.Client) -> None:
 
 
 def test_delete_asks_and_runs_once_after_allow(workspace: httpx.Client, places: Path) -> None:
-    victim = places / "shared" / "victim.txt"
+    victim = places / "shared" / "shared" / "victim.txt"
     victim.write_text("bye\n")
     text, is_error = run(workspace, "echo", "rm /shared/victim.txt")
     assert is_error
@@ -180,3 +181,9 @@ def test_a_place_a_character_does_not_have_is_not_visible(workspace: httpx.Clien
     text, _ = run(workspace, "bob", "ls /")
     assert "repo" not in text
     assert "home" not in text
+
+
+def test_home_lists_only_the_character_home(workspace: httpx.Client) -> None:
+    text, is_error = run(workspace, "echo", "ls /home")
+    assert not is_error
+    assert text.split() == ["echo"]

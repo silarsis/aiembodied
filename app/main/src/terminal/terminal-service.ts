@@ -12,7 +12,7 @@ import type { SecretStore } from '../config/secret-store.js';
 import type { TerminalConfig } from '../shared/terminal/types.js';
 import { MirageClient, mirageErrorFields } from './client.js';
 import { terminalLog, type TerminalLogger } from './log.js';
-import { buildWorkspace, WORKSPACE_ID } from './workspace.js';
+import { buildWorkspace, containerPathFor, WORKSPACE_ID } from './workspace.js';
 
 const TOKEN_SECRET_KEY = 'MIRAGE_AUTH_TOKEN';
 const DEFAULT_URL = 'http://127.0.0.1:8765';
@@ -143,12 +143,19 @@ export class TerminalService {
     const signatureFile = path.join(dir, 'places.sig');
     await mkdir(dir, { recursive: true });
     const places = JSON.stringify(
-      config.places.map(({ name, hostPath, readOnly }) => ({ name, hostPath, readOnly })),
+      config.places.map((place) => ({
+        name: place.name,
+        hostPath: place.hostPath,
+        containerPath: containerPathFor(place),
+        readOnly: place.readOnly,
+      })),
       null,
       2,
     );
     await writeFile(placesFile, places, 'utf8');
-    const signature = createHash('sha256').update(places).digest('hex');
+    // The token is in the signature because a dev run keeps it only in memory: a new run has a new
+    // token, and a container still holding the old one answers every call with 401.
+    const signature = createHash('sha256').update(token).update('\n').update(places).digest('hex');
     const started = await readFile(signatureFile, 'utf8').catch(() => '');
     const running = await client.isUp();
     if (running && started === signature) {
@@ -157,7 +164,7 @@ export class TerminalService {
     }
 
     const waitStart = Date.now();
-    this.launchScript(placesFile, token, url, running ? 'places changed' : 'not running');
+    this.launchScript(placesFile, token, url, running ? 'places or token changed' : 'not running');
     await writeFile(signatureFile, signature, 'utf8');
     const deadline = waitStart + (this.options.readyTimeoutMs ?? READY_TIMEOUT_MS);
     while (!(await client.isUp())) {

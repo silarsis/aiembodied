@@ -19,7 +19,7 @@ $env:MIRAGE_AUTH_TOKEN = '<token>'
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `-PlacesFile` | (required) | JSON array `[{"name": "home-echo", "hostPath": "C:\\...", "readOnly": false}]`; each place is mounted at `/places/<name>` (`:ro` when read-only). Names are `^[a-z0-9-]+$`. A missing writable folder is created; a missing read-only one is an error. |
+| `-PlacesFile` | (required) | JSON array `[{"name": "home-echo", "hostPath": "C:\\...", "containerPath": "/places/home-echo/echo", "readOnly": false}]`; each place is mounted at its `containerPath` (`:ro` when read-only), which ends in the same name as the place's mount path because Mirage 0.1.0 shows a disk root's folder name in `ls` of the mount's parent. Names are `^[a-z0-9-]+$`. A missing writable folder is created; a missing read-only one is an error. |
 | `-Port` | `8765` | Host port, published on `127.0.0.1` only |
 | `-Name` | `aiembodied-mirage` | Container name (the old one is removed first) |
 | `-Image` | `ghcr.io/astral-sh/uv:python3.12-bookworm-slim` | |

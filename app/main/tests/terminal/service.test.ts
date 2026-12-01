@@ -18,7 +18,12 @@ afterEach(async () => {
   await rm(userData, { recursive: true, force: true });
 });
 
-function setup(platform: string, up: boolean[], afterwards = true) {
+function setup(
+  platform: string,
+  up: boolean[],
+  afterwards = true,
+  secretStore = new InMemorySecretStore(),
+) {
   const calls: string[] = [];
   const isUp = vi.fn(async () => up.shift() ?? afterwards);
   const createOrReplaceWorkspace = vi.fn(async () => ({ replaced: false, started: false }));
@@ -28,7 +33,6 @@ function setup(platform: string, up: boolean[], afterwards = true) {
     return client;
   });
   const launch = vi.fn();
-  const secretStore = new InMemorySecretStore();
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const service = new TerminalService({
     config: () => FIXED_CONFIG,
@@ -68,24 +72,35 @@ describe('TerminalService on Windows', () => {
     expect(places[0]).toEqual({
       name: 'home-echo',
       hostPath: 'C:\\t\\home\\echo',
+      containerPath: '/places/home-echo/echo',
       readOnly: false,
     });
   });
 
-  it('leaves a running daemon alone while its places are the same, and restarts it when they change', async () => {
-    const first = setup('win32', [false, true]);
+  it('leaves a running daemon alone while its places and token are the same, and restarts it when they change', async () => {
+    const secrets = new InMemorySecretStore();
+    const first = setup('win32', [false, true], true, secrets);
     await first.service.start();
     expect(first.launch).toHaveBeenCalledTimes(1);
 
-    const same = setup('win32', [true]);
+    const same = setup('win32', [true], true, secrets);
     await same.service.start();
     expect(same.launch).not.toHaveBeenCalled();
     expect(same.createOrReplaceWorkspace).toHaveBeenCalled();
 
     await rm(path.join(userData, 'mirage', 'places.sig'));
-    const changed = setup('win32', [true, true]);
+    const changed = setup('win32', [true, true], true, secrets);
     await changed.service.start();
     expect(changed.launch).toHaveBeenCalledTimes(1);
+
+    // A dev run keeps the token in memory only, so the next run brings a new one.
+    const newToken = setup('win32', [true, true]);
+    await newToken.service.start();
+    expect(newToken.launch).toHaveBeenCalledTimes(1);
+    expect(newToken.logger.info).toHaveBeenCalledWith(
+      'Terminal: launching the container',
+      expect.objectContaining({ reason: 'places or token changed' }),
+    );
   });
 
   it('reports why when the daemon never answers, without throwing', async () => {

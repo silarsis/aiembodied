@@ -7,8 +7,13 @@ import type { TerminalCharacter, TerminalConfig, TerminalPlace } from '../shared
 export const WORKSPACE_ID = 'aiembodied';
 /** The session of a character whose profile this is: `avatar-<id>`. */
 export const profileFor = (avatarId: string): string => `avatar-${avatarId}`;
-/** Where the container sees a place's host folder (services/mirage/scripts/start.ps1 mounts it there). */
-const containerPathFor = (place: TerminalPlace): string => `/places/${place.name}`;
+/**
+ * Where the container sees a place's host folder (services/mirage/scripts/start.ps1 mounts it
+ * there). It ends in the mount path's own last name because Mirage 0.1.0 lists a disk mount's
+ * root folder name beside the mount in the parent directory: `ls /home` showed `echo home-echo`.
+ */
+export const containerPathFor = (place: TerminalPlace): string =>
+  `/places/${place.name}/${place.mountPath.slice(place.mountPath.lastIndexOf('/') + 1)}`;
 
 const SCRATCH = '/scratch';
 /** What a command may print before it is cut, so one `cat` can't flood the model's context. */

@@ -5,8 +5,8 @@
 
 .DESCRIPTION
   The token comes from the caller's MIRAGE_AUTH_TOKEN environment variable. The places file is a
-  JSON array of the host folders the terminal may see, which the script mounts at /places/<name>:
-  [{"name": "home-echo", "hostPath": "C:\\Users\\me\\Documents\\echo", "readOnly": false}]
+  JSON array of the host folders the terminal may see, each mounted at its containerPath:
+  [{"name": "home-echo", "hostPath": "C:\\Users\\me\\Documents\\echo", "containerPath": "/places/home-echo/echo", "readOnly": false}]
 
 .EXAMPLE
   $env:MIRAGE_AUTH_TOKEN = '<token>'
@@ -43,11 +43,12 @@ $volumes = @()
 foreach ($place in $places) {
   if ($place.name -notmatch '^[a-z0-9-]+$') { throw "Place name '$($place.name)' may only have lowercase letters, digits and hyphens." }
   if (-not $place.hostPath) { throw "Place '$($place.name)' has no hostPath." }
+  if ($place.containerPath -notmatch "^/places/$($place.name)/[^:/]+$") { throw "Place '$($place.name)' has a bad containerPath: '$($place.containerPath)'." }
   if (-not (Test-Path -LiteralPath $place.hostPath)) {
     if ($place.readOnly) { throw "The read-only place '$($place.name)' needs its folder: $($place.hostPath) does not exist." }
     New-Item -ItemType Directory -Force -Path $place.hostPath | Out-Null
   }
-  $mount = "$($place.hostPath):/places/$($place.name)"
+  $mount = "$($place.hostPath):$($place.containerPath)"
   if ($place.readOnly) { $mount += ':ro' }
   $volumes += @('-v', $mount)
 }

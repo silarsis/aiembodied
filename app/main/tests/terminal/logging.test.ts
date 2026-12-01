@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemorySecretStore } from '../../src/config/secret-store.js';
+import { normalizeRecord } from '../../src/diagnostics/diagnostic-record.js';
 import { MirageClient } from '../../src/terminal/client.js';
 import { TerminalService } from '../../src/terminal/terminal-service.js';
 import { createTerminalTool } from '../../src/terminal/tool.js';
@@ -86,6 +87,15 @@ function setup(fetchFn: typeof fetch) {
 
 const shellReply = (text: string, isError = false) => json({ text, is_error: isError });
 
+/** The app's logger hands the diagnostics store `{ level, message, ...fields }`. */
+function expectStored(records: Array<{ level: string; message: string; data: object }>): void {
+  for (const { level, message, data } of records) {
+    const stored = normalizeRecord({ level, message, ...data }, { sourceId: 'app' }, 1);
+    expect(stored, message).not.toBeNull();
+    expect(stored?.data.component).toBe('terminal');
+  }
+}
+
 describe('terminal logging', () => {
   it('logs every line with the terminal component and a Terminal: message, and never the token', async () => {
     const fetchFn = fakeMirage((command) =>
@@ -103,6 +113,7 @@ describe('terminal logging', () => {
       expect(data.component).toBe('terminal');
     }
     expect(JSON.stringify(records)).not.toContain(TOKEN);
+    expectStored(records);
   });
 
   it('logs the lifecycle of a start', async () => {
@@ -147,7 +158,8 @@ describe('terminal logging', () => {
     expect(level).toBe('info');
     expect(data).toMatchObject({
       avatarId: 'echo',
-      outcome: 'ran',
+      outcome: 'succeeded',
+      commandOutcome: 'ran',
       isError: false,
       outputChars: 5000,
     });
@@ -167,13 +179,23 @@ describe('terminal logging', () => {
     await registry.execute(TOOL, { command: 'cat x' }, { avatarId: 'echo' });
     await registry.execute(TOOL, { command: 'boom' }, { avatarId: 'echo' });
     const errored = records.find((r) => r.message === 'Terminal: command returned an error');
-    expect(errored).toMatchObject({ level: 'warn', data: { outcome: 'error', isError: true } });
+    expect(errored).toMatchObject({
+      level: 'warn',
+      data: { outcome: 'failed', commandOutcome: 'error', isError: true },
+    });
     const failed = records.find((r) => r.message === 'Terminal: command failed');
     expect(failed).toMatchObject({
       level: 'warn',
-      data: { outcome: 'failed', status: 500, code: 'internal', command: 'boom' },
+      data: {
+        outcome: 'failed',
+        commandOutcome: 'failed',
+        status: 500,
+        code: 'internal',
+        command: 'boom',
+      },
     });
     expect(String(failed?.data.error)).toContain('500');
+    expectStored(records);
   });
 
   it('logs a refused avatar and an unavailable terminal', async () => {
@@ -184,11 +206,12 @@ describe('terminal logging', () => {
     );
     await registry.execute(TOOL, { command: 'ls' }, { avatarId: 'sage' });
     await registry.execute(TOOL, { command: 'ls' }, { avatarId: 'echo' });
-    expect(records.find((r) => r.data.outcome === 'refused')?.data).toMatchObject({
+    expect(records.find((r) => r.data.commandOutcome === 'refused')?.data).toMatchObject({
       avatarId: 'sage',
       command: 'ls',
     });
-    expect(records.find((r) => r.data.outcome === 'unavailable')?.level).toBe('warn');
+    expect(records.find((r) => r.data.commandOutcome === 'unavailable')?.level).toBe('warn');
+    expectStored(records);
   });
 
   it('logs the ask, the approved rerun, a denial and a forged key once each', async () => {
@@ -200,7 +223,8 @@ describe('terminal logging', () => {
     await registry.execute(TOOL, { command: 'rm /shared/a' }, { avatarId: 'echo' });
     const held = records.find((r) => r.message === 'Terminal: command held for approval');
     expect(held?.data).toMatchObject({
-      outcome: 'ask',
+      outcome: 'waiting',
+      commandOutcome: 'ask',
       askId: 'a42199da2e54',
       reason: 'Deleting files needs Kevin',
     });
@@ -212,7 +236,8 @@ describe('terminal logging', () => {
     expect(rerun[0].data).toMatchObject({
       askId: 'a42199da2e54',
       avatarId: 'echo',
-      outcome: 'ran',
+      outcome: 'succeeded',
+      commandOutcome: 'ran',
     });
 
     await registry.execute(TOOL, { command: 'rm /shared/b' }, { avatarId: 'echo' });
@@ -229,5 +254,6 @@ describe('terminal logging', () => {
     expect(records.find((r) => r.message === 'Terminal: unknown approval key refused')?.level).toBe(
       'warn',
     );
+    expectStored(records);
   });
 });
