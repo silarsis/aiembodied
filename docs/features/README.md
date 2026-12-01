@@ -29,6 +29,7 @@ This directory contains design documents for potential future features of the Em
 | — | [Reading](./reading.md) | Medium | In Progress | A character reads on its own at a station, on its own model, and keeps notes |
 | — | [Agent time](./agent-time.md) | High | In Progress | Agents plan their own time: reminders, watches, goals, their own flows and sleep, run by Temporal |
 | — | [Places](./places.md) | High | In Progress | Every screen is a place; avatars walk out of one and into another (`{room:}`), and can be called back |
+| — | [Terminal](./terminal.md) | Medium | In Progress | A virtual bash (Mirage) for the avatars: their own files, read-only parts of the repo, deletes approved on the card |
 
 ## Feature Dependencies
 

@@ -425,7 +425,11 @@ export class AgentActHandler {
         return { text: await llm.ask(prompt, controller.signal), toolCalls: [] };
       const safe = deps.tools
         .list()
-        .filter((tool) => tool.confirmationLevel === 'none' || tool.confirmationLevel === 'notify');
+        .filter(
+          (tool) =>
+            (tool.offeredTo?.(avatarId) ?? true) &&
+            (tool.confirmationLevel === 'none' || tool.confirmationLevel === 'notify'),
+        );
       const { text, results } = await llm.useTools(
         prompt,
         safe,

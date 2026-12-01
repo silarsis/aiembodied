@@ -95,7 +95,8 @@ Filters, as query parameters on `snapshot`, `query`, `trace` and `watch`:
 - `limit`: page size, default 100, at most 500.
 
 Useful activity names: `voice.turn` (one spoken turn) and `agent.act` (an act an avatar runs). Workflow
-activity attempts are spans from `service:workflows`, joined to the act's trace.
+activity attempts are spans from `service:workflows`, joined to the act's trace. Useful component: `terminal` (the
+avatars' virtual terminal: starts, commands, approvals, restarts; see [terminal.md](terminal.md#debugging)).
 
 ### Examples
 

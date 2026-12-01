@@ -11,6 +11,7 @@ type Logger = Pick<Console, 'info' | 'warn' | 'debug'>;
 const SERVICE_CONTAINERS: Record<string, string> = {
   memory: 'aiembodied-memory-db',
   searxng: 'aiembodied-searxng',
+  mirage: 'aiembodied-mirage',
 };
 
 /**

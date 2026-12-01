@@ -26,6 +26,8 @@ export interface RegisteredTool {
    * For a 'confirm' tool: true when this particular call may only be approved on the screen (the
    * approval card), never by voice. Same effect as a 'block' tool that the card can approve.
    */
+  /** Offered to the model only for avatars it returns true for; absent: offered to every avatar. Not enforced on a call, so the tool refuses the rest itself. */
+  offeredTo?: (avatarId: string) => boolean;
   cardOnly?: (params: unknown) => boolean | Promise<boolean>;
 }
 
@@ -145,4 +147,15 @@ export class ToolRegistry extends EventEmitter {
     this.tools.clear();
     this.emit('tools-changed');
   }
+}
+
+/** The registry as one avatar uses it: the same tools, each call carrying the avatar's id. */
+export function avatarTools(
+  registry: ToolRegistry,
+  avatarId: string,
+): Pick<ToolRegistry, 'list' | 'execute'> {
+  return {
+    list: () => registry.list(),
+    execute: (toolId, params) => registry.execute(toolId, params, { avatarId }),
+  };
 }

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { sanitizeProviderPatch } from '../shared/config/provider-settings.js';
 import { sanitizeStoredModels } from '../shared/config/model-routing.js';
 import { sanitizeCodingConfig } from '../coding/config.js';
+import { sanitizeTerminalConfig } from '../terminal/config.js';
 import type { AudioDevicePreferences } from '../shared/config/preferences-store-types.js';
 
 export interface PreferencesStore {
@@ -118,6 +119,11 @@ export class FilePreferencesStore implements PreferencesStore {
     const coding = sanitizeCodingConfig(input.coding);
     if (coding) {
       preferences.coding = coding;
+    }
+
+    const terminal = sanitizeTerminalConfig(input.terminal);
+    if (terminal) {
+      preferences.terminal = terminal;
     }
 
     return preferences;

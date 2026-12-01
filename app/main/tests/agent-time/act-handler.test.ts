@@ -114,6 +114,11 @@ function setup(
     deepChat: () => overrides.chat ?? new FakeChat(() => ({ text: 'thought' })),
     brief: async () => 'Now: today.',
     llmGate: new LlmGate(1),
+    approvals,
+    nextDoor,
+    thinkBusyWaitMs: 30,
+    ...overrides,
+    // `overrides.tools` lists the registered tools; it is not the registry itself.
     tools: {
       list: () => registered,
       execute: async (id, params, context) => {
@@ -122,10 +127,6 @@ function setup(
         return { success: true, data: await found?.execute(params, context), durationMs: 1 };
       },
     },
-    approvals,
-    nextDoor,
-    thinkBusyWaitMs: 30,
-    ...overrides,
   } as AgentActDeps;
   const handler = new AgentActHandler(deps);
   handler.start();
@@ -227,6 +228,23 @@ describe('AgentActHandler', () => {
       ['echo', 'Fire!', true, 'a reminder'],
     ]);
     expect((await act('say', {}))?.payload).toMatchObject({ ok: false, code: 'bad_args' });
+  });
+
+  it('offers a tool made for some characters only to them', async () => {
+    const chat = new FakeChat((call) =>
+      call.tools.length > 0 && !call.messages.some((m) => m.role === 'tool')
+        ? { calls: [{ name: 'lights', arguments: {} }] }
+        : { text: 'ok' },
+    );
+    const terminal = { ...tool('terminal', 'notify'), offeredTo: (id: string) => id === 'sage' };
+    const { act } = setup({ chat, tools: [tool('lights', 'none'), terminal] });
+    await act('think', { prompt: 'what now?', tools: 'safe' }, 'echo');
+    await act('think', { prompt: 'what now?', tools: 'safe' }, 'sage');
+    const offered = chat.seen
+      .filter((call) => call.tools.length > 0)
+      .map((call) => call.tools.map((t) => t.function.name));
+    expect(offered[0]).toEqual(['lights']);
+    expect(offered.some((names) => names.includes('terminal'))).toBe(true);
   });
 
   it('think answers with the model text and, with safe tools, the tool calls', async () => {

@@ -1,5 +1,6 @@
 // Types only: shared/ holds what the main process and the renderer both need.
 import type { CodingConfig } from '../coding/types.js';
+import type { TerminalConfig } from '../terminal/types.js';
 import type { StoredModels } from './model-routing.js';
 import type { ProviderSettingsPatch } from './provider-settings.js';
 
@@ -20,4 +21,6 @@ export interface AudioDevicePreferences {
   models?: StoredModels;
   /** The coding runner, its workspaces and the coder model file (see coding/config.ts). */
   coding?: CodingConfig;
+  /** The avatars' terminal: its places and characters (see terminal/config.ts). */
+  terminal?: TerminalConfig;
 }
