@@ -9,7 +9,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { SecretStore } from '../config/secret-store.js';
-import type { TerminalConfig } from '../shared/terminal/types.js';
+import type { TerminalConfig, TerminalStatus } from '../shared/terminal/types.js';
 import { MirageClient, mirageErrorFields } from './client.js';
 import { terminalLog, type TerminalLogger } from './log.js';
 import { buildWorkspace, containerPathFor, WORKSPACE_ID } from './workspace.js';
@@ -18,6 +18,9 @@ const TOKEN_SECRET_KEY = 'MIRAGE_AUTH_TOKEN';
 const DEFAULT_URL = 'http://127.0.0.1:8765';
 const READY_TIMEOUT_MS = 90_000;
 const SCRIPT_ERROR_LINES = 15;
+
+/** Why the container is started again even when its places are unchanged. */
+type Relaunch = 'token refused' | 'restart requested';
 
 /** What the tool needs from a running terminal. */
 export type TerminalClient = Pick<MirageClient, 'ensureSession' | 'shell' | 'answerAsk'>;
@@ -42,8 +45,10 @@ export interface TerminalServiceOptions {
 export class TerminalService {
   private ready: MirageClient | null = null;
   private failure: string | null = null;
-  private recovery: Promise<MirageClient | null> | null = null;
-  private starting = false;
+  /** The start or restart running now; every caller shares it. */
+  private flight: Promise<MirageClient | null> | null = null;
+  /** Whether `flight` is the one from app launch, which a failing tool call must not interrupt. */
+  private launching = false;
   private readonly env: NodeJS.ProcessEnv;
   private readonly platform: string;
 
@@ -62,13 +67,73 @@ export class TerminalService {
     return this.failure ?? 'The terminal is still starting.';
   }
 
+  /** Where the terminal stands, for the Terminal page. */
+  status(): TerminalStatus {
+    const url = this.url();
+    const logFile =
+      this.platform === 'win32'
+        ? path.join(this.options.userDataPath, 'logs', 'mirage.log')
+        : undefined;
+    const base = { url, ...(logFile ? { logFile } : {}) };
+    if (!this.options.config().enabled) return { ...base, state: 'off' };
+    if (this.flight) return { ...base, state: 'starting' };
+    if (this.ready) return { ...base, state: 'ready' };
+    // Before the first start finishes there is no failure yet.
+    return this.failure
+      ? { ...base, state: 'unavailable', reason: this.failure }
+      : { ...base, state: 'starting' };
+  }
+
   /** Start everything; a failure is logged and kept as the reason, never thrown. */
   async start(): Promise<void> {
+    this.launching = true;
+    await this.begin(false);
+  }
+
+  /**
+   * After the settings were saved: nothing while the terminal is off (the container is left
+   * running; the app stops it on quit), otherwise start again so changed places and profiles
+   * take effect. A start already running finishes first.
+   */
+  async apply(): Promise<void> {
+    if (!this.options.config().enabled) return;
+    await this.flight;
+    await this.begin(false);
+  }
+
+  /** The Restart button: relaunch the container even when the places are the same. */
+  async restart(): Promise<void> {
+    await this.begin('restart requested');
+  }
+
+  /**
+   * Start again after the daemon stopped answering (the app stops it on hibernate, suspend and
+   * quit) or after an earlier start failed. Concurrent callers share one restart. Returns the
+   * client when the terminal is ready again; null when it is not, or when the first start is
+   * still running (the tool then says the terminal is still starting).
+   */
+  recover(cause: string): Promise<TerminalClient | null> {
+    if (this.flight) return this.launching ? Promise.resolve(null) : this.flight;
+    terminalLog(this.options.logger, 'warn', 'restarting after the daemon stopped answering', {
+      cause,
+    });
+    return this.begin(false);
+  }
+
+  /** Join the start running now, or run one; a failure is logged and kept as the reason. */
+  private begin(relaunch: Relaunch | false): Promise<MirageClient | null> {
+    this.flight ??= this.startOnce(relaunch).finally(() => {
+      this.flight = null;
+      this.launching = false;
+    });
+    return this.flight;
+  }
+
+  private async startOnce(relaunch: Relaunch | false): Promise<MirageClient | null> {
     const { logger } = this.options;
     const startedAt = Date.now();
-    this.starting = true;
     try {
-      this.ready = await this.bringUp();
+      this.ready = await this.bringUp(relaunch);
       this.failure = null;
       terminalLog(logger, 'info', 'ready', {
         places: this.options.config().places.length,
@@ -82,34 +147,17 @@ export class TerminalService {
         durationMs: Date.now() - startedAt,
         ...mirageErrorFields(error),
       });
-    } finally {
-      this.starting = false;
     }
+    return this.ready;
   }
 
-  /**
-   * Start again after the daemon stopped answering (the app stops it on hibernate, suspend and
-   * quit) or after an earlier start failed. Concurrent callers share one restart. Returns the
-   * client when the terminal is ready again; null when it is not, or when the first start is
-   * still running (the tool then says the terminal is still starting).
-   */
-  recover(cause: string): Promise<TerminalClient | null> {
-    if (this.recovery) return this.recovery;
-    if (this.starting) return Promise.resolve(null);
-    terminalLog(this.options.logger, 'warn', 'restarting after the daemon stopped answering', {
-      cause,
-    });
-    this.recovery = this.start()
-      .then(() => this.ready)
-      .finally(() => {
-        this.recovery = null;
-      });
-    return this.recovery;
+  private url(): string {
+    return this.env.MIRAGE_URL?.trim() || DEFAULT_URL;
   }
 
-  private async bringUp(): Promise<MirageClient> {
+  private async bringUp(relaunch: Relaunch | false): Promise<MirageClient> {
     const config = this.options.config();
-    const url = this.env.MIRAGE_URL?.trim() || DEFAULT_URL;
+    const url = this.url();
     terminalLog(this.options.logger, 'info', 'start requested', {
       url,
       platform: this.platform,
@@ -120,7 +168,7 @@ export class TerminalService {
 
     let reused = false;
     if (this.platform === 'win32') {
-      reused = await this.ensureContainer(client, config, token, url, false);
+      reused = await this.ensureContainer(client, config, token, url, relaunch);
     } else if (!(await client.isUp())) {
       throw new Error(`Mirage is not running at ${url}, and this PC cannot start it.`);
     }
@@ -129,7 +177,7 @@ export class TerminalService {
       // A dev run keeps the token in memory only, so a container left running by an earlier run
       // holds a different one and refuses this run's calls. Start it again with this run's token.
       if (!reused || mirageErrorFields(error).status !== 401) throw error;
-      await this.ensureContainer(client, config, token, url, true);
+      await this.ensureContainer(client, config, token, url, 'token refused');
       return create();
     });
     terminalLog(this.options.logger, 'info', 'workspace ready', {
@@ -148,7 +196,7 @@ export class TerminalService {
     config: TerminalConfig,
     token: string,
     url: string,
-    relaunch: boolean,
+    relaunch: Relaunch | false,
   ): Promise<boolean> {
     const dir = path.join(this.options.userDataPath, 'mirage');
     const placesFile = path.join(dir, 'places.json');
@@ -174,7 +222,7 @@ export class TerminalService {
     }
 
     const waitStart = Date.now();
-    const reason = relaunch ? 'token refused' : running ? 'places changed' : 'not running';
+    const reason = relaunch || (running ? 'places changed' : 'not running');
     this.launchScript(placesFile, token, url, reason);
     await writeFile(signatureFile, signature, 'utf8');
     const deadline = waitStart + (this.options.readyTimeoutMs ?? READY_TIMEOUT_MS);

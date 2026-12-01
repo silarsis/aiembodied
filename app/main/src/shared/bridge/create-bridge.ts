@@ -115,6 +115,8 @@ import type {
   RunnerEvent,
 } from '../coding/bridge-types.js';
 import type { CodingStatus, CodingView } from '../coding/coding-service-types.js';
+import type { TerminalBridge } from '../terminal/bridge-types.js';
+import type { TerminalRecentCommand, TerminalView } from '../terminal/types.js';
 
 /** What the bridge needs from the outside world: ask for an answer, and hear events. */
 export interface BridgeTransport {
@@ -268,6 +270,7 @@ export interface PreloadApi {
   coding?: CodingBridge;
   codingTasks?: CodingTasksBridge;
   codingBusy?: CodingBusyBridge;
+  terminal?: TerminalBridge;
   approvals?: ApprovalsBridge;
   app?: AppBridge;
   motionTrace?: MotionTraceBridge;
@@ -1085,6 +1088,20 @@ export function createBridge(
       pickFolder: () => transport.invoke('coding:pick-folder') as Promise<string | null>,
       suggestChecks: (workspaceId) =>
         transport.invoke('coding:suggest-checks', workspaceId) as Promise<string | null>,
+    },
+    terminal: {
+      get: () => transport.invoke('terminal:get') as Promise<TerminalView>,
+      set: (config) => transport.invoke('terminal:set', config) as Promise<TerminalView>,
+      addCharacter: (avatarId) =>
+        transport.invoke('terminal:add-character', avatarId) as Promise<TerminalView>,
+      restart: () => transport.invoke('terminal:restart') as Promise<TerminalView>,
+      tryCommand: (avatarId, command) =>
+        transport.invoke('terminal:try', { avatarId, command }) as Promise<{
+          text: string;
+          ok: boolean;
+        }>,
+      recent: () => transport.invoke('terminal:recent') as Promise<TerminalRecentCommand[]>,
+      pickFolder: () => transport.invoke('terminal:pick-folder') as Promise<string | null>,
     },
     codingTasks: {
       list: () => transport.invoke('coding:tasks'),

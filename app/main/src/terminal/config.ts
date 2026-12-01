@@ -4,7 +4,13 @@
  */
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import type { TerminalCharacter, TerminalConfig, TerminalPlace } from '../shared/terminal/types.js';
+import {
+  TERMINAL_PRESETS,
+  type TerminalCharacter,
+  type TerminalConfig,
+  type TerminalPlace,
+  type TerminalPreset,
+} from '../shared/terminal/types.js';
 
 const PLACE_NAME_PATTERN = /^[a-z0-9-]+$/;
 /** The terminal's own scratch memory. */
@@ -12,6 +18,11 @@ const RESERVED_MOUNT_PATHS = new Set(['/', '/scratch']);
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+/** Preferences saved before presets existed have none: they got what the terminal did then. */
+function presetOf(value: unknown): TerminalPreset {
+  return TERMINAL_PRESETS.find((preset) => preset === value) ?? 'helper';
 }
 
 function isMountPath(value: string): boolean {
@@ -54,6 +65,7 @@ export function sanitizeTerminalConfig(input: unknown): TerminalConfig | undefin
     const own = Array.isArray(item.places) ? item.places.map(text) : [];
     characters.push({
       avatarId,
+      preset: presetOf(item.preset),
       places: [...new Set(own.filter((name): name is string => !!name && names.has(name)))],
     });
   }
@@ -100,7 +112,7 @@ export function seedTerminalConfig(options: TerminalSeedOptions): TerminalConfig
   return {
     enabled: options.platform === 'win32',
     places,
-    characters: [{ avatarId: 'echo', places: places.map((place) => place.name) }],
+    characters: [{ avatarId: 'echo', preset: 'helper', places: places.map((place) => place.name) }],
   };
 }
 

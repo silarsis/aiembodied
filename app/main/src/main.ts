@@ -2590,10 +2590,14 @@ app.whenReady().then(async () => {
       config: manager,
       secretStore,
       userDataPath: app.getPath('userData'),
+      documentsPath: app.getPath('documents'),
       repoRoot: path.resolve(__dirname, '../../..'),
       logger,
       registry: toolRegistry,
       approvals: approvalBroker,
+      handle: handleIpc,
+      avatars: () => avatarRegistry?.list() ?? [],
+      diagnostics: diagnosticsRuntime?.service ?? null,
     });
   const comfyPool = new ComfyUIPool({
     routing: () => manager.getConfig().models,

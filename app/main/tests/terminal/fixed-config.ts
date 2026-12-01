@@ -10,7 +10,7 @@ export const FIXED_CONFIG: TerminalConfig = {
     { name: 'secret', hostPath: 'C:\\t\\secret', mountPath: '/secret', readOnly: false },
   ],
   characters: [
-    { avatarId: 'echo', places: ['home-echo', 'shared', 'repo-docs'] },
-    { avatarId: 'bob', places: ['shared'] },
+    { avatarId: 'echo', preset: 'helper', places: ['home-echo', 'shared', 'repo-docs'] },
+    { avatarId: 'bob', preset: 'look', places: ['shared'] },
   ],
 };

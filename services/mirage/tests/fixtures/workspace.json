@@ -58,9 +58,7 @@
     "avatar-echo": {
       "cwd": "/home/echo",
       "paths": {
-        "hide": [
-          "/secret"
-        ]
+        "hide": ["/secret"]
       },
       "commands": {
         "*": "allow",
@@ -76,6 +74,14 @@
           "decision": "ask",
           "reason": "Deleting files needs Kevin's OK"
         },
+        "find": {
+          "-delete": {
+            "decision": "ask",
+            "reason": "Deleting files needs Kevin's OK"
+          }
+        },
+        "curl": "deny",
+        "wget": "deny",
         "git": {
           "operands": {
             "push": {
@@ -87,14 +93,10 @@
         "gh": {
           "decision": "ask",
           "reason": "GitHub needs Kevin's OK"
-        },
-        "curl": "deny",
-        "wget": "deny"
+        }
       },
       "vars": {
-        "hide": [
-          "MIRAGE_*"
-        ]
+        "hide": ["MIRAGE_*"]
       },
       "processes": {
         "max": 8
@@ -103,45 +105,36 @@
     "avatar-bob": {
       "cwd": "/scratch",
       "paths": {
-        "hide": [
-          "/home/echo",
-          "/repo/docs",
-          "/secret"
-        ]
+        "hide": ["/home/echo", "/repo/docs", "/secret"]
       },
       "commands": {
-        "*": "allow",
-        "rm": {
-          "decision": "ask",
-          "reason": "Deleting files needs Kevin's OK"
-        },
-        "rmdir": {
-          "decision": "ask",
-          "reason": "Deleting files needs Kevin's OK"
-        },
-        "unlink": {
-          "decision": "ask",
-          "reason": "Deleting files needs Kevin's OK"
-        },
-        "git": {
-          "operands": {
-            "push": {
-              "decision": "ask",
-              "reason": "Pushing needs Kevin's OK"
-            }
-          }
-        },
-        "gh": {
-          "decision": "ask",
-          "reason": "GitHub needs Kevin's OK"
-        },
-        "curl": "deny",
-        "wget": "deny"
+        "*": "deny",
+        "ls": "allow",
+        "cat": "allow",
+        "head": "allow",
+        "tail": "allow",
+        "grep": "allow",
+        "find": "allow",
+        "wc": "allow",
+        "jq": "allow",
+        "sort": "allow",
+        "uniq": "allow",
+        "cut": "allow",
+        "tree": "allow",
+        "stat": "allow",
+        "file": "allow",
+        "diff": "allow",
+        "pwd": "allow",
+        "echo": "allow",
+        "date": "allow"
+      },
+      "mounts": {
+        "/shared": {
+          "mode": "read"
+        }
       },
       "vars": {
-        "hide": [
-          "MIRAGE_*"
-        ]
+        "hide": ["MIRAGE_*"]
       },
       "processes": {
         "max": 8

@@ -4465,6 +4465,7 @@ export default function App() {
               api={activeBridge.models}
               avatarApi={activeBridge.avatar}
               codingApi={activeBridge.coding}
+              terminalApi={activeBridge.terminal}
               initialUse={modelsInitialUse}
               engine={{
                 backend: conversationBackend,

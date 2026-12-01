@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemorySecretStore } from '../../src/config/secret-store.js';
 import { MirageClient } from '../../src/terminal/client.js';
 import { TerminalService } from '../../src/terminal/terminal-service.js';
+import type { TerminalConfig } from '../../src/shared/terminal/types.js';
 import { FIXED_CONFIG } from './fixed-config.js';
 
 const repoRoot = path.resolve(__dirname, '../../../..');
@@ -18,7 +19,12 @@ afterEach(async () => {
   await rm(userData, { recursive: true, force: true });
 });
 
-function setup(platform: string, up: boolean[], afterwards = true) {
+function setup(
+  platform: string,
+  up: boolean[],
+  afterwards = true,
+  config: () => TerminalConfig = () => FIXED_CONFIG,
+) {
   const calls: string[] = [];
   const isUp = vi.fn(async () => up.shift() ?? afterwards);
   const createOrReplaceWorkspace = vi.fn(async () => ({ replaced: false, started: false }));
@@ -31,7 +37,7 @@ function setup(platform: string, up: boolean[], afterwards = true) {
   const secretStore = new InMemorySecretStore();
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const service = new TerminalService({
-    config: () => FIXED_CONFIG,
+    config,
     secretStore,
     userDataPath: userData,
     repoRoot,
@@ -171,5 +177,66 @@ describe('TerminalService off Windows', () => {
     await missing.service.start();
     expect(missing.service.client()).toBeNull();
     expect(missing.service.unavailableReason()).toContain('not running');
+  });
+});
+
+describe('TerminalService status, apply and restart', () => {
+  it('is off while the settings say so, and reports starting, ready and why it is unavailable', async () => {
+    const off = setup('linux', [], true, () => ({ ...FIXED_CONFIG, enabled: false }));
+    expect(off.service.status().state).toBe('off');
+    await off.service.apply();
+    expect(off.createOrReplaceWorkspace).not.toHaveBeenCalled();
+
+    const ready = setup('linux', [true]);
+    expect(ready.service.status()).toEqual({ state: 'starting', url: 'http://127.0.0.1:8765' });
+    const starting = ready.service.start();
+    expect(ready.service.status().state).toBe('starting');
+    await starting;
+    expect(ready.service.status().state).toBe('ready');
+
+    const failed = setup('linux', [false]);
+    await failed.service.start();
+    expect(failed.service.status()).toMatchObject({
+      state: 'unavailable',
+      reason: expect.stringContaining('not running'),
+    });
+  });
+
+  it('gives the start script log on Windows', () => {
+    const { service } = setup('win32', []);
+    expect(service.status().logFile).toBe(path.join(userData, 'logs', 'mirage.log'));
+  });
+
+  it('apply starts again with the new settings, and shares a start that is already running', async () => {
+    let config = FIXED_CONFIG;
+    const { service, createOrReplaceWorkspace } = setup('linux', [], true, () => config);
+    await service.start();
+    config = { ...FIXED_CONFIG, characters: [FIXED_CONFIG.characters[0]] };
+    await service.apply();
+    expect(createOrReplaceWorkspace).toHaveBeenCalledTimes(2);
+    const { profiles } = (
+      createOrReplaceWorkspace.mock.calls[1] as unknown as [string, object]
+    )[1] as {
+      profiles: Record<string, unknown>;
+    };
+    expect(Object.keys(profiles)).toEqual(['nobody', 'avatar-echo']);
+
+    await Promise.all([service.restart(), service.restart()]);
+    expect(createOrReplaceWorkspace).toHaveBeenCalledTimes(3);
+  });
+
+  it('restart relaunches the container even when the places are the same', async () => {
+    const first = setup('win32', [false, true]);
+    await first.service.start();
+    expect(first.launch).toHaveBeenCalledTimes(1);
+
+    const again = setup('win32', [true, true, false, true]);
+    await again.service.restart();
+    expect(again.launch).toHaveBeenCalledTimes(1);
+    expect(again.logger.info).toHaveBeenCalledWith(
+      'Terminal: launching the container',
+      expect.objectContaining({ reason: 'restart requested' }),
+    );
+    expect(again.service.status().state).toBe('ready');
   });
 });

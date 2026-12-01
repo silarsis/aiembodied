@@ -1,7 +1,7 @@
 """The workspace config the app builds (tests/fixtures/workspace.json), run against a real Mirage daemon.
 
 The fixture is written by app/main/tests/terminal/workspace.test.ts from a fixed config: echo has
-home-echo, shared and repo-docs; bob has only shared; nobody has /secret.
+home-echo, shared and repo-docs; bob has only shared and the look preset; nobody has /secret.
 """
 
 import json
@@ -187,3 +187,37 @@ def test_home_lists_only_the_character_home(workspace: httpx.Client) -> None:
     text, is_error = run(workspace, "echo", "ls /home")
     assert not is_error
     assert text.split() == ["echo"]
+
+
+def test_look_can_read_but_not_write(workspace: httpx.Client, places: Path) -> None:
+    (places / "shared" / "shared" / "seen.txt").write_text("look at me\n")
+    text, is_error = run(workspace, "bob", "ls /shared")
+    assert not is_error
+    assert "seen.txt" in text
+    text, is_error = run(workspace, "bob", "cat /shared/seen.txt")
+    assert not is_error
+    assert text.strip() == "look at me"
+
+    # Redirection, sort -o and find -delete are not commands to deny: only a read-only mount stops them.
+    for command in ("touch /shared/x", "echo x > /shared/x", "sort /shared/seen.txt -o /shared/x"):
+        _, is_error = run(workspace, "bob", command)
+        assert is_error, command
+        assert not (places / "shared" / "shared" / "x").exists(), command
+    _, is_error = run(workspace, "bob", "find /shared -name seen.txt -delete")
+    assert is_error
+    assert (places / "shared" / "shared" / "seen.txt").exists()
+
+
+def test_look_cannot_run_python(workspace: httpx.Client) -> None:
+    text, is_error = run(workspace, "bob", "python3 -c 'print(1)'")
+    assert is_error
+    assert text.strip() != "1"
+
+
+def test_find_delete_asks_too(workspace: httpx.Client, places: Path) -> None:
+    victim = places / "shared" / "shared" / "found.txt"
+    victim.write_text("bye\n")
+    text, is_error = run(workspace, "echo", "find /shared -name found.txt -delete")
+    assert is_error
+    assert "requires approval" in text
+    assert victim.exists()

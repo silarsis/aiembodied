@@ -26,8 +26,27 @@ describe('sanitizeTerminalConfig', () => {
     ).toEqual({
       enabled: true,
       places: [place, { ...place, name: 'docs', mountPath: '/docs', readOnly: true }],
-      characters: [{ avatarId: 'echo', places: ['shared', 'docs'] }],
+      characters: [{ avatarId: 'echo', preset: 'helper', places: ['shared', 'docs'] }],
     });
+  });
+
+  it('keeps a known preset, and gives a missing or unknown one the Helper preset', () => {
+    const result = sanitizeTerminalConfig({
+      enabled: true,
+      places: [place],
+      characters: [
+        { avatarId: 'a', preset: 'look', places: [] },
+        { avatarId: 'b', preset: 'trusted', places: [] },
+        { avatarId: 'c', places: [] },
+        { avatarId: 'd', preset: 'root', places: [] },
+      ],
+    });
+    expect(result?.characters.map((entry) => [entry.avatarId, entry.preset])).toEqual([
+      ['a', 'look'],
+      ['b', 'trusted'],
+      ['c', 'helper'],
+      ['d', 'helper'],
+    ]);
   });
 
   it('drops places with a bad name, a bad or reserved mount path, or a duplicate', () => {
@@ -64,7 +83,9 @@ describe('sanitizeTerminalConfig', () => {
       ],
     });
     expect(result?.enabled).toBe(false);
-    expect(result?.characters).toEqual([{ avatarId: 'echo', places: ['shared'] }]);
+    expect(result?.characters).toEqual([
+      { avatarId: 'echo', preset: 'helper', places: ['shared'] },
+    ]);
   });
 });
 
@@ -81,7 +102,11 @@ describe('seedTerminalConfig', () => {
       ['repo-main-src', '/repo/app-main-src', true],
     ]);
     expect(seed.characters).toEqual([
-      { avatarId: 'echo', places: ['home-echo', 'shared', 'repo-docs', 'repo-main-src'] },
+      {
+        avatarId: 'echo',
+        preset: 'helper',
+        places: ['home-echo', 'shared', 'repo-docs', 'repo-main-src'],
+      },
     ]);
     expect(sanitizeTerminalConfig(seed)).toEqual(seed);
   });
@@ -144,7 +169,7 @@ describe('ConfigManager terminal settings', () => {
         terminal: {
           enabled: true,
           places: [place],
-          characters: [{ avatarId: 'echo', places: ['shared'] }],
+          characters: [{ avatarId: 'echo', preset: 'helper', places: ['shared'] }],
         },
       },
       { TERMINAL_ENABLED: '0' },
@@ -153,5 +178,27 @@ describe('ConfigManager terminal settings', () => {
     expect(configManager.getTerminal().enabled).toBe(false);
     expect(configManager.getTerminal().places).toEqual([place]);
     expect(saved().terminal?.enabled).toBe(true);
+  });
+
+  it('saves new terminal settings, and TERMINAL_ENABLED=0 still wins when they are read back', async () => {
+    const { configManager, saved } = manager({}, { TERMINAL_ENABLED: '0' });
+    await configManager.load();
+    const next = {
+      enabled: true,
+      places: [place],
+      characters: [{ avatarId: 'bob', preset: 'look', places: ['shared'] }],
+    };
+    const returned = await configManager.setTerminal(next);
+    expect(saved().terminal).toEqual(next);
+    expect(returned).toEqual({ ...next, enabled: false });
+    expect(configManager.getTerminal().characters[0].preset).toBe('look');
+  });
+
+  it('refuses settings it cannot read', async () => {
+    const { configManager } = manager({});
+    await configManager.load();
+    await expect(configManager.setTerminal('junk')).rejects.toThrow(
+      'Those terminal settings could not be saved.',
+    );
   });
 });

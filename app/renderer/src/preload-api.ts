@@ -22,6 +22,7 @@ import type {
   CodingBusyBridge,
   CodingTasksBridge,
 } from '../../main/src/shared/coding/bridge-types.js';
+import type { TerminalBridge } from '../../main/src/shared/terminal/bridge-types.js';
 import type { ApprovalsBridge } from '../../main/src/shared/tools/approvals-ipc-types.js';
 import type { CivitaiLookup } from '../../main/src/shared/avatar/civitai-types.js';
 import type { HfLookup } from '../../main/src/shared/local-llm/huggingface-types.js';
@@ -247,6 +248,7 @@ export interface PreloadApi {
   coding?: CodingBridge;
   codingTasks?: CodingTasksBridge;
   codingBusy?: CodingBusyBridge;
+  terminal?: TerminalBridge;
   approvals?: ApprovalsBridge;
   app?: AppBridge;
   ping(): string;
