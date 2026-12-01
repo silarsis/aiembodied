@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildWorkspace } from '../../src/terminal/workspace.js';
-import { FIXED_CONFIG, GITHUB_CONFIG } from './fixed-config.js';
+import { FIXED_CONFIG, GDRIVE_CONFIG, GITHUB_CONFIG } from './fixed-config.js';
 
 const FIXTURE = new URL(
   '../../../../services/mirage/tests/fixtures/workspace.json',
@@ -9,6 +9,10 @@ const FIXTURE = new URL(
 );
 const GITHUB_FIXTURE = new URL(
   '../../../../services/mirage/tests/fixtures/workspace-github.json',
+  import.meta.url,
+);
+const GDRIVE_FIXTURE = new URL(
+  '../../../../services/mirage/tests/fixtures/workspace-gdrive.json',
   import.meta.url,
 );
 const NO_VAULT = { vaultToken: false };
@@ -23,6 +27,11 @@ describe('buildWorkspace', () => {
   it('matches the GitHub fixture that services/mirage runs against a real daemon', () => {
     const fixture: unknown = JSON.parse(readFileSync(GITHUB_FIXTURE, 'utf8'));
     expect(buildWorkspace(GITHUB_CONFIG, VAULT)).toEqual(fixture);
+  });
+
+  it('matches the Google Drive fixture that services/mirage runs against a real daemon', () => {
+    const fixture: unknown = JSON.parse(readFileSync(GDRIVE_FIXTURE, 'utf8'));
+    expect(buildWorkspace(GDRIVE_CONFIG, VAULT)).toEqual(fixture);
   });
 
   it('mounts read-only places read-only and writable ones with exec', () => {
@@ -287,6 +296,107 @@ describe('buildWorkspace', () => {
           expect(profile).not.toHaveProperty('env');
         }
       }
+    });
+  });
+
+  describe('with a Google Drive system', () => {
+    type Profile = {
+      paths: { hide: string[] };
+      network?: unknown;
+      commands: Record<string, unknown>;
+      mounts?: Record<string, unknown>;
+    };
+    const build = (config = GDRIVE_CONFIG, options = VAULT) =>
+      buildWorkspace(config, options) as {
+        mounts: Record<string, unknown>;
+        secrets?: unknown;
+        clis?: Record<string, { config: Record<string, unknown> }>;
+        network: unknown;
+        profiles: Record<string, Profile>;
+      };
+    const pointer = (key: string) => ({ from: 'op', ref: 'op://bot/Google Drive Pippina', key });
+    const github = ['api.github.com', 'github.com'];
+    const google = [
+      'oauth2.googleapis.com',
+      'www.googleapis.com',
+      'docs.googleapis.com',
+      'sheets.googleapis.com',
+      'slides.googleapis.com',
+    ];
+    const driveOnly = {
+      ...GDRIVE_CONFIG,
+      systems: GDRIVE_CONFIG.systems.filter((system) => system.kind === 'gdrive'),
+      characters: GDRIVE_CONFIG.characters.map((character) => ({
+        ...character,
+        systems: character.systems.filter((name) => name === 'gdrive'),
+      })),
+    };
+
+    it('mounts the Drive read-only with a pointer for each credential and no value', () => {
+      expect(build().mounts['/drive']).toEqual({
+        vfs: 'gdrive',
+        mode: 'read',
+        config: {
+          client_id: pointer('client_id'),
+          client_secret: pointer('client_secret'),
+          refresh_token: pointer('refresh_token'),
+        },
+      });
+    });
+
+    it('passes the folder id as folder_id', () => {
+      const config = {
+        ...GDRIVE_CONFIG,
+        systems: GDRIVE_CONFIG.systems.map((system) =>
+          system.kind === 'gdrive' ? { ...system, folderId: 'abc_DEF-1' } : system,
+        ),
+      };
+      expect(build(config).mounts['/drive']).toMatchObject({
+        config: { folder_id: 'abc_DEF-1' },
+      });
+    });
+
+    it('gives the workspace the union of the hosts and each character its own systems', () => {
+      const workspace = build();
+      expect(workspace.network).toEqual({ allowed_domains: [...github, ...google] });
+      expect(workspace.profiles['avatar-echo'].network).toEqual({
+        allowed_domains: [...github, ...google],
+      });
+      expect(workspace.profiles['avatar-ivy'].network).toEqual({ allowed_domains: google });
+      expect(workspace.profiles['avatar-bob'].network).toBe(false);
+    });
+
+    it('adds no upload host', () => {
+      expect(JSON.stringify(build().network)).not.toContain('upload');
+    });
+
+    it('hides the mount from a character without the system, and leaves gh to the GitHub holders', () => {
+      const { profiles } = build();
+      expect(profiles['avatar-bob'].paths.hide).toContain('/drive');
+      expect(profiles['avatar-echo'].paths.hide).not.toContain('/drive');
+      expect(profiles['avatar-ivy'].paths.hide).not.toContain('/drive');
+      expect(profiles['avatar-ivy'].paths.hide).toContain('/repos/demo');
+      expect(profiles['avatar-ivy'].commands.gh).toMatchObject({ decision: 'deny' });
+    });
+
+    it('adds no gh, no GitHub host and no writable mount when only a Drive is in play', () => {
+      const workspace = build(driveOnly);
+      expect(workspace.clis).toBeUndefined();
+      expect(workspace.secrets).toEqual({ op: { source: '1password' } });
+      expect(workspace.network).toEqual({ allowed_domains: google });
+      for (const profile of Object.values(workspace.profiles)) {
+        expect(profile.mounts ?? {}).not.toHaveProperty('/drive');
+      }
+    });
+
+    it('does not mount the Drive without the vault token or a grant', () => {
+      expect(build(GDRIVE_CONFIG, NO_VAULT).mounts['/drive']).toBeUndefined();
+      const ungranted = {
+        ...GDRIVE_CONFIG,
+        characters: GDRIVE_CONFIG.characters.map((character) => ({ ...character, systems: [] })),
+      };
+      expect(build(ungranted).mounts['/drive']).toBeUndefined();
+      expect(build(ungranted).network).toBe(false);
     });
   });
 });

@@ -37,6 +37,15 @@ its SDK). Inside the container `MIRAGE_AUTH_MODE=token`, `MIRAGE_HOME=/mirage` a
 The app side reads `MIRAGE_URL` (default `http://127.0.0.1:8765`) and keeps the token as the secret `MIRAGE_AUTH_TOKEN`;
 `TERMINAL_ENABLED=0` switches the terminal off.
 
+## google_drive_consent.py
+
+`scripts/google_drive_consent.py` is run once by a person to give the terminal's read-only Drive system a refresh
+token: `uv run --with onepassword-sdk python services/mirage/scripts/google_drive_consent.py`. It reads the OAuth
+client from the vault, opens Google's consent page for `drive.readonly`, catches the answer on the client's
+localhost redirect and saves the item "Google Drive Pippina" (`client_id`, `client_secret`, `refresh_token`) back to
+the vault. It needs `OP_SERVICE_ACCOUNT_TOKEN` and write access to the vault (`OP_RW_TOKEN`, or `--rw-item`); see its
+docstring for the options. A refresh token of an OAuth app in Testing expires after 7 days; run it again then.
+
 ## Limits
 
 - Mirage's file layer is about 20 times slower than raw files, and walks stop at 10,000 files: mount narrow folders.
@@ -46,7 +55,10 @@ The app side reads `MIRAGE_URL` (default `http://127.0.0.1:8765`) and keeps the 
 
 ## Tests
 
-`tests/test_github.py` does the same for `tests/fixtures/workspace-github.json` through `tests/fake_op_daemon.py`, a
+`tests/test_gdrive.py` runs `tests/fixtures/workspace-gdrive.json` (GitHub and a read-only Drive) with a
+small HTTP stub for Google, and `tests/test_stale_session.py` checks that a session kept across a daemon restart holds
+the old profile rules and that delete and create replaces it. `tests/daemon_support.py` starts the daemons.
+`tests/test_github.py` runs `tests/fixtures/workspace-github.json` through `tests/fake_op_daemon.py`, a
 launcher that replaces the 1Password client with a stub, and checks that no secret reaches an avatar or a file. It
 needs the `1password` extra. `tests/test_workspace.py` starts a real daemon with uvicorn on a free port and checks the workspace in
 `tests/fixtures/workspace.json` through the HTTP API. That fixture is the TypeScript builder's output for a fixed config;

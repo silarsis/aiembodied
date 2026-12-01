@@ -58,6 +58,8 @@ export interface TerminalToolDeps {
   /** The running terminal, or null while it is not available. */
   client: () => TerminalClient | null;
   unavailableReason: () => string;
+  /** Changes whenever the workspace is built again; see TerminalService.generation. */
+  generation: () => number;
   /** Start the terminal again; resolves to the client, or null when it is still not available. */
   recover: (cause: string) => Promise<TerminalClient | null>;
   approvals: Pick<ApprovalBroker, 'request' | 'waitingMessage' | 'on'>;
@@ -86,21 +88,24 @@ function cut(text: string, max: number): string {
 /** `gh` as a command word anywhere in the line, including inside quotes (`sh -c "gh pr list"`). */
 const GH_WORD = /(?:^|[\s;&|(`'"])gh(?=$|[\s;&|)`'"])/;
 
+/** Whether the line names the path `mountPath` itself or something under it. */
+function mentionsPath(command: string, mountPath: string): boolean {
+  const at = command.indexOf(mountPath);
+  return at >= 0 && !/[A-Za-z0-9._-]/.test(command.charAt(at + mountPath.length));
+}
+
 /**
- * The systems of the character's grants that a line touches: `gh` runs on the first system's
- * token, and a path under a repo's mount path reads that system's repository. Decided from the
- * text, because Mirage hands back no parse of the line.
+ * The systems of the character's grants that a line touches: `gh` runs on the first GitHub
+ * system's token, and a path under a repo's or a Drive's mount path reads that system. Decided
+ * from the text, because Mirage hands back no parse of the line.
  */
 function systemsTouched(command: string, systems: TerminalSystem[]): string[] {
   const usesGh = GH_WORD.test(command);
   return systems
-    .filter(
-      (system) =>
-        usesGh ||
-        system.repos.some((repo) => {
-          const at = command.indexOf(repo.mountPath);
-          return at >= 0 && !/[A-Za-z0-9._-]/.test(command.charAt(at + repo.mountPath.length));
-        }),
+    .filter((system) =>
+      system.kind === 'github'
+        ? usesGh || system.repos.some((repo) => mentionsPath(command, repo.mountPath))
+        : mentionsPath(command, system.mountPath),
     )
     .map((system) => system.name);
 }
@@ -114,6 +119,11 @@ function clip(text: string): string {
 export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
   /** Lines waiting for Kevin, by a random key that only the approval card's tool call carries. */
   const held = new Map<string, HeldLine>();
+  /**
+   * The session each avatar has made in a workspace build. The first line of an avatar in a build
+   * starts its session anew; concurrent first lines share the one start.
+   */
+  const sessions = new Map<string, { generation: number; started: Promise<void> }>();
 
   const hasTerminal = (avatarId: string): boolean =>
     deps.config().enabled &&
@@ -158,14 +168,43 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
     }
   }
 
+  /**
+   * Credential shapes the terminal's tools could print: GitHub tokens (Mirage's `gh auth status`
+   * masks only the tail of a fine-grained one, leaving its id), 1Password service account tokens and
+   * Google OAuth tokens. Hidden before output reaches the model or the log, as a backstop to the
+   * pointer-only config.
+   */
+  const CREDENTIAL_PATTERN =
+    /\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]*\**|\bops_[A-Za-z0-9_-]+|\bya29\.[\w.-]+|\b1\/\/[\w-]{20,}/g;
+  const HIDDEN_CREDENTIAL = '[credential hidden]';
+
+  function hideCredentials(text: string): string {
+    return text.replace(CREDENTIAL_PATTERN, HIDDEN_CREDENTIAL);
+  }
+
   /** Run a line; one that Mirage holds back becomes a pending approval. */
   async function run(
     client: TerminalClient,
     avatarId: string,
     command: string,
   ): Promise<RunResult> {
-    await client.ensureSession(WORKSPACE_ID, avatarId, profileFor(avatarId));
-    const reply = await client.shell(WORKSPACE_ID, avatarId, command);
+    const generation = deps.generation();
+    let session = sessions.get(avatarId);
+    if (session?.generation !== generation) {
+      session = {
+        generation,
+        started: client.freshSession(WORKSPACE_ID, avatarId, profileFor(avatarId)),
+      };
+      sessions.set(avatarId, session);
+    }
+    try {
+      await session.started;
+    } catch (error) {
+      if (sessions.get(avatarId) === session) sessions.delete(avatarId);
+      throw error;
+    }
+    const raw = await client.shell(WORKSPACE_ID, avatarId, command);
+    const reply = { ...raw, text: hideCredentials(raw.text) };
     const ask = ASK_PATTERN.exec(reply.text);
     if (!ask) {
       return {
@@ -275,7 +314,8 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
     toolName: 'terminal',
     description:
       'A virtual bash shell with your own files. Your home folder, /shared and some of the repository are under /; run `ls /` to see them. ' +
-      'python3 runs scripts. There is no network, except GitHub through `gh` and the repositories under /repos if you have them. ' +
+      'python3 runs scripts. There is no network, except GitHub through `gh`, your repositories under /repos and Google Drive under /drive if you have them. ' +
+      'With `gh --repo`, give owner/repo, such as silarsis/aiembodied. ' +
       'Deleting files, pushing or changing GitHub asks Kevin first, and he approves on the screen.',
     inputSchema: {
       type: 'object',

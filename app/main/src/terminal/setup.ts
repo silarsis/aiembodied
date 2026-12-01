@@ -42,6 +42,7 @@ export function startTerminal(deps: StartTerminalDeps): void {
       config: () => deps.config.getTerminal(),
       client: () => service.client(),
       unavailableReason: () => service.unavailableReason(),
+      generation: () => service.generation(),
       recover: (cause) => service.recover(cause),
       approvals: deps.approvals,
       logger: deps.logger,

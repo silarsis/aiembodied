@@ -179,6 +179,18 @@ describe('TerminalService off Windows', () => {
     expect(missing.service.client()).toBeNull();
     expect(missing.service.unavailableReason()).toContain('not running');
   });
+
+  it('counts each build of the workspace, and not a failed one', async () => {
+    const { service, createOrReplaceWorkspace } = setup('linux', [true]);
+    expect(service.generation()).toBe(0);
+    await service.start();
+    expect(service.generation()).toBe(1);
+    await service.apply();
+    expect(service.generation()).toBe(2);
+    createOrReplaceWorkspace.mockRejectedValueOnce(new Error('Mirage said 500'));
+    await service.apply();
+    expect(service.generation()).toBe(2);
+  });
 });
 
 describe('TerminalService status, apply and restart', () => {

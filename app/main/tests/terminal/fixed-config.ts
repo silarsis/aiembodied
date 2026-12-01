@@ -48,3 +48,25 @@ export const GITHUB_CONFIG: TerminalConfig = {
     { avatarId: 'ivy', preset: 'look', places: ['shared'], systems: ['github'] },
   ],
 };
+
+/**
+ * The config behind services/mirage/tests/fixtures/workspace-gdrive.json: FIXED_CONFIG with a GitHub
+ * and a Google Drive system. echo has both, ivy (look) only the Drive, bob neither.
+ */
+export const GDRIVE_CONFIG: TerminalConfig = {
+  ...FIXED_CONFIG,
+  systems: [
+    ...GITHUB_CONFIG.systems,
+    { name: 'gdrive', kind: 'gdrive', item: 'Google Drive Pippina', mountPath: '/drive' },
+  ],
+  characters: [
+    {
+      avatarId: 'echo',
+      preset: 'helper',
+      places: ['home-echo', 'shared', 'repo-docs'],
+      systems: ['github', 'gdrive'],
+    },
+    { avatarId: 'bob', preset: 'look', places: ['shared'], systems: [] },
+    { avatarId: 'ivy', preset: 'look', places: ['shared'], systems: ['gdrive'] },
+  ],
+};

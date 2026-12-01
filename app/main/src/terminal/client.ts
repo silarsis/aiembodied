@@ -111,14 +111,25 @@ export class MirageClient {
     return { replaced, started };
   }
 
-  /** Create the session under the profile; one that already exists is left as it is. */
-  async ensureSession(workspaceId: string, sessionId: string, profile: string): Promise<void> {
+  /**
+   * Make the session new under the profile: one that already exists is deleted first. Mirage keeps
+   * sessions in its state volume, so after the workspace was rebuilt a surviving session can still
+   * carry the profile rules of the previous config.
+   */
+  async freshSession(workspaceId: string, sessionId: string, profile: string): Promise<void> {
+    const sessions = `/v1/workspaces/${encodeURIComponent(workspaceId)}/sessions`;
+    await this.request(
+      'DELETE',
+      `${sessions}/${encodeURIComponent(sessionId)}`,
+      undefined,
+      `drop the old ${sessionId} session`,
+      [404],
+    );
     await this.request(
       'POST',
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/sessions`,
+      sessions,
       { session_id: sessionId, profile },
       `start the ${sessionId} session`,
-      [409],
     );
   }
 

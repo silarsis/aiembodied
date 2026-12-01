@@ -1,11 +1,16 @@
 /**
  * The Systems section of the Terminal page: the 1Password vault the credentials live in, and the
- * outside systems (GitHub) characters can be given. The page only ever names an item and a
+ * outside systems (GitHub, Google Drive) characters can be given. The page only ever names an item and a
  * field; the credential itself is read by the terminal service and never shown here.
  */
 import { useState } from 'react';
 import type { TerminalConfig } from '../../../main/src/shared/terminal/bridge-types.js';
-import type { TerminalRepo, TerminalSystem } from '../../../main/src/shared/terminal/types.js';
+import type {
+  TerminalGdriveSystem,
+  TerminalGithubSystem,
+  TerminalRepo,
+  TerminalSystem,
+} from '../../../main/src/shared/terminal/types.js';
 
 const SYSTEMS_CHANGED = 'Saved. The terminal restarts to use the new systems.';
 const TOKEN_FOUND = '1Password token found in .env';
@@ -17,12 +22,18 @@ function uniqueName(base: string, taken: string[]): string {
   return name;
 }
 
-function repoMountPaths(config: TerminalConfig): string[] {
+function systemMountPaths(system: TerminalSystem): string[] {
+  return system.kind === 'github' ? system.repos.map((repo) => repo.mountPath) : [system.mountPath];
+}
+
+function takenMountPaths(config: TerminalConfig): string[] {
   return [
     ...config.places.map((place) => place.mountPath),
-    ...config.systems.flatMap((system) => system.repos.map((repo) => repo.mountPath)),
+    ...config.systems.flatMap(systemMountPaths),
   ];
 }
+
+const FOLDER_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 function NewRepo({
   disabled,
@@ -92,14 +103,59 @@ function NewRepo({
   );
 }
 
-function SystemCard({
+function ItemField({
+  system,
+  disabled,
+  value,
+  onChange,
+  onBlur,
+}: {
+  system: TerminalSystem;
+  disabled: boolean;
+  value: string;
+  onChange(next: string): void;
+  onBlur(): void;
+}) {
+  return (
+    <>
+      <label htmlFor={`system-item-${system.name}`}>1Password item</label>
+      <input
+        id={`system-item-${system.name}`}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+        onBlur={onBlur}
+      />
+    </>
+  );
+}
+
+function RemoveButton({
+  name,
+  disabled,
+  onRemove,
+}: {
+  name: string;
+  disabled: boolean;
+  onRemove(): void;
+}) {
+  return (
+    <div className="modelsDialog__actions">
+      <button type="button" disabled={disabled} onClick={onRemove}>
+        {`Remove system ${name}`}
+      </button>
+    </div>
+  );
+}
+
+function GithubCard({
   system,
   taken,
   disabled,
   onChange,
   onRemove,
 }: {
-  system: TerminalSystem;
+  system: TerminalGithubSystem;
   taken: string[];
   disabled: boolean;
   onChange(next: TerminalSystem): void;
@@ -115,12 +171,11 @@ function SystemCard({
   return (
     <div className="modelsDialog__add" role="group" aria-label={`System ${system.name}`}>
       <div className="modelsDialog__fields">
-        <label htmlFor={`system-item-${system.name}`}>1Password item</label>
-        <input
-          id={`system-item-${system.name}`}
-          value={item}
+        <ItemField
+          system={system}
           disabled={disabled}
-          onChange={(event) => setItem(event.target.value)}
+          value={item}
+          onChange={setItem}
           onBlur={commit}
         />
         <label htmlFor={`system-field-${system.name}`}>Field</label>
@@ -163,11 +218,86 @@ function SystemCard({
         taken={taken}
         onAdd={(repo) => onChange({ ...system, repos: [...system.repos, repo] })}
       />
-      <div className="modelsDialog__actions">
-        <button type="button" disabled={disabled} onClick={onRemove}>
-          {`Remove system ${system.name}`}
-        </button>
+      <RemoveButton name={system.name} disabled={disabled} onRemove={onRemove} />
+    </div>
+  );
+}
+
+function GdriveCard({
+  system,
+  taken,
+  disabled,
+  onChange,
+  onRemove,
+}: {
+  system: TerminalGdriveSystem;
+  /** The mount paths other than this system's own. */
+  taken: string[];
+  disabled: boolean;
+  onChange(next: TerminalSystem): void;
+  onRemove(): void;
+}) {
+  const [item, setItem] = useState(system.item);
+  const [mountPath, setMountPath] = useState(system.mountPath);
+  const [folderId, setFolderId] = useState(system.folderId ?? '');
+  const mount = mountPath.trim();
+  const folder = folderId.trim();
+  const problem = !mount.startsWith('/')
+    ? 'The mount path starts with /'
+    : taken.includes(mount)
+      ? `${mount} is already used by a place or repository`
+      : folder && !FOLDER_ID_PATTERN.test(folder)
+        ? 'A folder id has only letters, digits, - and _'
+        : undefined;
+  const commit = () => {
+    if (problem || !item.trim()) return;
+    if (
+      item.trim() === system.item &&
+      mount === system.mountPath &&
+      folder === (system.folderId ?? '')
+    )
+      return;
+    onChange({
+      name: system.name,
+      kind: 'gdrive',
+      item: item.trim(),
+      mountPath: mount,
+      ...(folder ? { folderId: folder } : {}),
+    });
+  };
+  return (
+    <div className="modelsDialog__add" role="group" aria-label={`System ${system.name}`}>
+      <div className="modelsDialog__fields">
+        <ItemField
+          system={system}
+          disabled={disabled}
+          value={item}
+          onChange={setItem}
+          onBlur={commit}
+        />
+        <label htmlFor={`system-mount-${system.name}`}>Mount path</label>
+        <input
+          id={`system-mount-${system.name}`}
+          value={mountPath}
+          disabled={disabled}
+          onChange={(event) => setMountPath(event.target.value)}
+          onBlur={commit}
+        />
+        <label htmlFor={`system-folder-${system.name}`}>Folder id (optional)</label>
+        <input
+          id={`system-folder-${system.name}`}
+          value={folderId}
+          disabled={disabled}
+          onChange={(event) => setFolderId(event.target.value)}
+          onBlur={commit}
+        />
       </div>
+      {problem ? (
+        <p className="kiosk__error" role="alert">
+          {problem}
+        </p>
+      ) : null}
+      <RemoveButton name={system.name} disabled={disabled} onRemove={onRemove} />
     </div>
   );
 }
@@ -198,6 +328,7 @@ export function TerminalSystems({
       SYSTEMS_CHANGED,
     );
   };
+  const systemNames = config.systems.map((system) => system.name);
   const commitVault = () => {
     const next = vault.trim();
     if (next && next !== config.vault) onSave({ ...config, vault: next }, SYSTEMS_CHANGED);
@@ -223,18 +354,29 @@ export function TerminalSystems({
       <p className={vaultToken ? 'kiosk__helper' : 'kiosk__error'} role="status">
         {vaultToken ? TOKEN_FOUND : TOKEN_MISSING}
       </p>
-      {config.systems.map((system) => (
-        <SystemCard
-          key={`${system.name}:${system.item}:${system.field}`}
-          system={system}
-          taken={repoMountPaths(config)}
-          disabled={disabled}
-          onChange={(next) =>
-            saveSystems(config.systems.map((one) => (one.name === system.name ? next : one)))
-          }
-          onRemove={() => saveSystems(config.systems.filter((one) => one.name !== system.name))}
-        />
-      ))}
+      {config.systems.map((system) => {
+        const props = {
+          disabled,
+          onChange: (next: TerminalSystem) =>
+            saveSystems(config.systems.map((one) => (one.name === system.name ? next : one))),
+          onRemove: () => saveSystems(config.systems.filter((one) => one.name !== system.name)),
+        };
+        return system.kind === 'github' ? (
+          <GithubCard
+            key={`${system.name}:${system.item}:${system.field}`}
+            system={system}
+            taken={takenMountPaths(config)}
+            {...props}
+          />
+        ) : (
+          <GdriveCard
+            key={`${system.name}:${system.item}:${system.mountPath}:${system.folderId ?? ''}`}
+            system={system}
+            taken={takenMountPaths(config).filter((one) => one !== system.mountPath)}
+            {...props}
+          />
+        );
+      })}
       <div className="modelsDialog__actions">
         <button
           type="button"
@@ -243,10 +385,7 @@ export function TerminalSystems({
             saveSystems([
               ...config.systems,
               {
-                name: uniqueName(
-                  'github',
-                  config.systems.map((system) => system.name),
-                ),
+                name: uniqueName('github', systemNames),
                 kind: 'github',
                 item: 'GitHub',
                 field: 'credential',
@@ -256,6 +395,23 @@ export function TerminalSystems({
           }
         >
           Add GitHub
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() =>
+            saveSystems([
+              ...config.systems,
+              {
+                name: uniqueName('gdrive', systemNames),
+                kind: 'gdrive',
+                item: 'Google Drive Pippina',
+                mountPath: '/drive',
+              },
+            ])
+          }
+        >
+          Add Google Drive
         </button>
       </div>
     </div>

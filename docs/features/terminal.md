@@ -1,11 +1,11 @@
 # Terminal
 
-Status: In Progress (phase 3a: GitHub through a 1Password vault).
+Status: In Progress (phase 3: GitHub and a read-only Google Drive, both through a 1Password vault).
 
 An avatar can use a virtual terminal: a bash shell where it reads and writes its own files, reads parts of this
-repository, runs small Python scripts and, for characters Kevin allows, uses GitHub. It is [Mirage](https://github.com/strukto-ai/mirage) (`mirage-ai`, a virtual
+repository, runs small Python scripts and, for characters Kevin allows, uses GitHub or Google Drive. It is [Mirage](https://github.com/strukto-ai/mirage) (`mirage-ai`, a virtual
 bash for agents), which runs in a container on bija and serves HTTP on `127.0.0.1:8765`. There are no real host
-programs: every command is Mirage's own. There is no network except GitHub for characters given that system (see Systems).
+programs: every command is Mirage's own. There is no network except GitHub and Google Drive for characters given those systems (see Systems).
 
 ## How it fits
 
@@ -170,7 +170,7 @@ of the app.
 
 ## Systems and the vault
 
-A system is an outside service a character can use; today only `github`. Its credential lives in a 1Password
+A system is an outside service a character can use: `github` or `gdrive` (see Google Drive below). Its credential lives in a 1Password
 vault (`terminal.vault`, default `bot`: Kevin's vault of credentials set up for agent use) as the field `field` (default `credential`) of the item `item`. Only the items named in the terminal config are ever fetched. Access
 is a per-character toggle, like places (`TerminalCharacter.systems`).
 
@@ -184,6 +184,9 @@ is a per-character toggle, like places (`TerminalCharacter.systems`).
   resolves them when the workspace is created and uses the value for the avatar. No profile has an `env` (a test
   checks this), and `OP_*` is hidden in every profile. If a pointer can't be resolved (bad token, missing item),
   the create fails and the terminal is `unavailable` with Mirage's masked message (`... cannot fetch from op`).
+- **Output backstop.** Mirage's `gh auth status` masks only the tail of a fine-grained token, so its `github_pat_<id>`
+  prefix reached Echo on bija. The tool replaces anything shaped like a GitHub, 1Password service account or Google
+  OAuth token with `[credential hidden]` before the output reaches the model or the log.
 - **What is mounted.** Only while the token is set and some character has the system: each repo is a read-only
   `vfs: github` mount at its `mountPath` (`/repos/<repo>`), and `gh` is installed in-process (`clis.gh`, `machine:
   in_process`). With two github systems the first one's token drives `gh` (one `gh` for now); repos of both
@@ -205,6 +208,51 @@ is a per-character toggle, like places (`TerminalCharacter.systems`).
   `services/mirage/tests/test_github.py` runs the config against a real daemon with a stub for 1Password and
   checks that neither the fake GitHub token nor the fake service token reaches any command or file.
 
+### Google Drive
+
+A `gdrive` system is `{ name, kind: 'gdrive', item, mountPath, folderId? }`: a read-only mount of a Google Drive
+(`mountPath` defaults to `/drive`; `folderId` makes a Drive folder the root instead of My Drive, `[A-Za-z0-9_-]`).
+`TerminalSystem` is a union on `kind`, so the github fields (`field`, `repos`) and these stay apart. The mount path
+may not clash with a place, a repository or another system.
+
+- **Credentials.** The 1Password item `item` (default "Google Drive Pippina") holds the fields `client_id`,
+  `client_secret` and `refresh_token`. The mount is `{ vfs: 'gdrive', mode: 'read', config: { client_id,
+  client_secret, refresh_token, folder_id? } }`, each credential a pointer `{ from: 'op', ref: 'op://<vault>/<item>',
+  key: <field> }`. Mirage resolves pointers over the whole raw mount config before it builds `GoogleConfig`, so even
+  the plain-`str` `client_id` takes one; no value is in the config, a profile or a log.
+- **Network.** The mount reads through `oauth2.googleapis.com` (token refresh), `www.googleapis.com` (Drive) and
+  `docs.googleapis.com`, `sheets.googleapis.com` and `slides.googleapis.com` (a Google Doc, Sheet or Slide is
+  rendered to JSON through its own API). Mirage applies the allow list to the mount's own requests, so all five are
+  needed; there is no upload host. The workspace's list is the union over the systems in use, and a profile's is the
+  union over the systems that character has (`false` with none). A character without the system has the path in
+  `paths.hide`.
+- **No writes.** The mount is `mode: 'read'` and no profile adds a writable mount at it, so `cp`, `mv`, `mkdir`,
+  `touch`, `>` and `tee` under it fail with "Read-only file system" and `rm` is held as an ask that still fails once
+  approved. `gh` is installed only when a github system is in use.
+- **Getting the refresh token.** Run `uv run --with onepassword-sdk python services/mirage/scripts/google_drive_consent.py`
+  on bija (it needs `OP_SERVICE_ACCOUNT_TOKEN` and a service account that may write to the vault, see its docstring).
+  It opens Google's consent page for the read-only Drive scope, catches the answer on the OAuth client's localhost
+  redirect and saves the item. Nothing is printed or written to disk. If the OAuth app is in Testing, Google expires
+  the refresh token after 7 days: run the script again (it makes a new item) or publish the app.
+- **Tests.** `services/mirage/tests/test_gdrive.py` runs `workspace-gdrive.json` against a real daemon, with the fake
+  1Password and a small HTTP stub for Google reached through the mount's `api_base` (the test adds `127.0.0.1` to the
+  allow lists). It reads a folder and a file, checks the stub got the three fake credentials in the token refresh,
+  and that none of the five fake values (these and the GitHub and service tokens) reaches any command output, error
+  (including a refused token refresh) or MIRAGE_HOME file, that every write fails without reaching the stub, and that
+  Bob, without the system, cannot see `/drive`.
+
+### Sessions after a rebuild
+
+Mirage keeps workspaces and their sessions in its state volume. After the container restarted, creating the
+workspace again (even after a delete) brought back the old sessions, and a session keeps the profile rules it was
+made with, so Echo kept the rules of an older config. `TerminalService.generation()` counts the successful builds
+of the workspace; the tool starts each avatar's first line in a generation with `MirageClient.freshSession`
+(`DELETE /v1/workspaces/{id}/sessions/{session}`, a 404 is fine, then create) and remembers it, so later lines
+reuse the session. Lines that arrive together share one start. `services/mirage/tests/test_stale_session.py`
+reproduces the stale case against a real daemon (restart on the same `MIRAGE_HOME`, then create the workspace again)
+and checks that delete and create give the new rules. A rebuild therefore resets a character's shell (its
+working folder and scratch files).
+
 ## Not yet
 
-Other kinds of system (the page and config are ready for them), more than one `gh` identity, and a room station. `TERMINAL_ENABLED=0` still forces the terminal off, and the page then shows it off.
+More than one `gh` identity, and a room station. `TERMINAL_ENABLED=0` still forces the terminal off, and the page then shows it off.

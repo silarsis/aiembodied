@@ -33,7 +33,7 @@ function setup() {
     if (url.pathname === '/v1/health') return json({});
     if (init?.method === 'POST' && url.pathname === '/v1/workspaces') return json({}, 201);
     if (init?.method === 'GET') return json({ status: 'running' });
-    if (url.pathname.endsWith('/sessions')) return json({}, 201);
+    if (url.pathname.includes('/sessions')) return json({}, init?.method === 'DELETE' ? 404 : 201);
     if (url.pathname.includes('/tools/shell'))
       return daemon.shellStatus === 200
         ? json({ text: 'hello\n', is_error: false })
@@ -58,6 +58,7 @@ function setup() {
       config: () => FIXED_CONFIG,
       client: () => service.client(),
       unavailableReason: () => service.unavailableReason(),
+      generation: () => service.generation(),
       recover: (cause) => service.recover(cause),
       approvals: new ApprovalBroker({ registry, logger: { info: vi.fn(), warn: vi.fn() } }),
       logger,

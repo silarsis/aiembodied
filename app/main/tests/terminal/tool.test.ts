@@ -5,7 +5,7 @@ import type { TerminalConfig } from '../../src/shared/terminal/types.js';
 import type { TerminalClient } from '../../src/terminal/terminal-service.js';
 import { createTerminalTool } from '../../src/terminal/tool.js';
 import { normalizeRecord } from '../../src/diagnostics/diagnostic-record.js';
-import { FIXED_CONFIG, GITHUB_CONFIG } from './fixed-config.js';
+import { FIXED_CONFIG, GDRIVE_CONFIG, GITHUB_CONFIG } from './fixed-config.js';
 
 const TERMINAL_TOOL_ID = 'terminal:terminal';
 const ASK =
@@ -15,9 +15,10 @@ function setup(
   replies: Array<{ text: string; isError: boolean }>,
   options: { down?: boolean; config?: TerminalConfig } = {},
 ) {
+  const generation = { current: 1 };
   const shell = vi.fn(async () => replies.shift() ?? { text: '', isError: false });
   const client = {
-    ensureSession: vi.fn(async () => undefined),
+    freshSession: vi.fn(async () => undefined),
     shell,
     answerAsk: vi.fn(async () => undefined),
   } satisfies TerminalClient;
@@ -28,12 +29,13 @@ function setup(
     config: () => options.config ?? FIXED_CONFIG,
     client: () => (options.down ? null : client),
     unavailableReason: () => 'Docker is not running.',
+    generation: () => generation.current,
     recover: async () => null,
     approvals: broker,
     logger,
   });
   registry.register(tool);
-  return { client, registry, broker, tool, logger };
+  return { client, registry, broker, tool, logger, generation };
 }
 
 describe('the terminal tool', () => {
@@ -45,8 +47,49 @@ describe('the terminal tool', () => {
       { avatarId: 'bob' },
     );
     expect(result).toMatchObject({ success: true, data: 'hello\n' });
-    expect(client.ensureSession).toHaveBeenCalledWith('aiembodied', 'bob', 'avatar-bob');
+    expect(client.freshSession).toHaveBeenCalledWith('aiembodied', 'bob', 'avatar-bob');
     expect(client.shell).toHaveBeenCalledWith('aiembodied', 'bob', 'echo hello');
+  });
+
+  describe('sessions', () => {
+    const run = (registry: ReturnType<typeof setup>['registry'], avatarId: string) =>
+      registry.execute(TERMINAL_TOOL_ID, { command: 'pwd' }, { avatarId });
+
+    it('starts a session anew once per workspace build, not for every line', async () => {
+      const { registry, client, generation } = setup([]);
+      await run(registry, 'echo');
+      await run(registry, 'echo');
+      await run(registry, 'bob');
+      expect(client.freshSession).toHaveBeenCalledTimes(2);
+      generation.current = 2;
+      await run(registry, 'echo');
+      await run(registry, 'echo');
+      expect(client.freshSession).toHaveBeenCalledTimes(3);
+      expect(client.freshSession).toHaveBeenLastCalledWith('aiembodied', 'echo', 'avatar-echo');
+    });
+
+    it('lets lines that arrive together share the one start', async () => {
+      const { registry, client } = setup([]);
+      let release = () => {};
+      client.freshSession.mockImplementationOnce(
+        () => new Promise<undefined>((resolve) => (release = () => resolve(undefined))),
+      );
+      const lines = [run(registry, 'echo'), run(registry, 'echo')];
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(client.shell).not.toHaveBeenCalled();
+      release();
+      await Promise.all(lines);
+      expect(client.freshSession).toHaveBeenCalledTimes(1);
+      expect(client.shell).toHaveBeenCalledTimes(2);
+    });
+
+    it('tries again on the next line when starting the session failed', async () => {
+      const { registry, client } = setup([]);
+      client.freshSession.mockRejectedValueOnce(new Error('Mirage said 500'));
+      expect(await run(registry, 'echo')).toMatchObject({ success: false });
+      expect(await run(registry, 'echo')).toMatchObject({ success: true });
+      expect(client.freshSession).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('is Echo when no avatar is named', async () => {
@@ -82,6 +125,27 @@ describe('the terminal tool', () => {
     );
     expect(result).toMatchObject({ success: false });
     expect(result.error).toContain('The terminal is not available: Docker is not running.');
+  });
+
+  it('hides credentials in output before the model or the log sees them', async () => {
+    const status =
+      'github.com\n  ✓ Logged in to github.com account pippina-bot (Mirage configuration)\n' +
+      '  - Token: github_pat_11ABCDEFG0123456789abc_**********\n' +
+      'ghp_abcdefABCDEF0123456789abcdefABCDEF0123 ops_eyJhbGciOi-x_y ya29.a0Abc-def_1 1//0gAbcdefghijklmnopqrstuvwxyz\n';
+    const { registry, logger } = setup([{ text: status, isError: false }]);
+    const result = await registry.execute(
+      TERMINAL_TOOL_ID,
+      { command: 'gh auth status' },
+      { avatarId: 'echo' },
+    );
+    const logged = JSON.stringify(logger.info.mock.calls);
+    for (const secret of ['github_pat_11ABC', 'ghp_abc', 'ops_eyJ', 'ya29.a0', '1//0gAbc']) {
+      expect(JSON.stringify(result)).not.toContain(secret);
+      expect(logged).not.toContain(secret);
+    }
+    expect(result).toMatchObject({ success: true });
+    expect(JSON.stringify(result)).toContain('account pippina-bot');
+    expect(JSON.stringify(result)).toContain('[credential hidden]');
   });
 
   it('cuts long output', async () => {
@@ -211,6 +275,25 @@ describe('the terminal tool', () => {
       ]) {
         expect((await lineFor('echo', command)).systems, command).toEqual(['github']);
       }
+    });
+
+    it('names a Drive system for a path under its mount path, and not for gh', async () => {
+      const lineOf = async (avatarId: string, command: string) => {
+        const { registry, logger } = setup([{ text: 'ok\n', isError: false }], {
+          config: GDRIVE_CONFIG,
+        });
+        await registry.execute(TERMINAL_TOOL_ID, { command }, { avatarId });
+        return logger.info.mock.calls[0][1] as Record<string, unknown>;
+      };
+      expect((await lineOf('echo', 'ls /drive')).systems).toEqual(['gdrive']);
+      expect((await lineOf('echo', 'cat /drive/Notes/a.txt')).systems).toEqual(['gdrive']);
+      expect((await lineOf('echo', 'cat /drive/a /repos/demo/x')).systems).toEqual([
+        'github',
+        'gdrive',
+      ]);
+      expect((await lineOf('echo', 'gh pr list')).systems).toEqual(['github']);
+      expect(await lineOf('echo', 'ls /driver')).not.toHaveProperty('systems');
+      expect(await lineOf('bob', 'ls /drive')).not.toHaveProperty('systems');
     });
 
     it('leaves the field out when the line touched no system', async () => {
