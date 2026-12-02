@@ -460,6 +460,87 @@ describe('Terminal page', () => {
       });
     });
 
+    describe('Gmail', () => {
+      const mail = {
+        name: 'gmail',
+        kind: 'gmail' as const,
+        item: 'Gmail Pippina',
+        mountPath: '/mail',
+      };
+      const withMail: TerminalConfig = { ...initial, systems: [mail] };
+
+      it('adds Gmail with a unique name', async () => {
+        const api = terminalBridge();
+        render(<TerminalSettings api={api} />);
+        fireEvent.click(await screen.findByText('Add Gmail'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({ ...initial, systems: [mail] }),
+        );
+        fireEvent.click(screen.getByText('Add Gmail'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith(
+            expect.objectContaining({ systems: [mail, { ...mail, name: 'gmail-2' }] }),
+          ),
+        );
+      });
+
+      it('edits the item and the mount path, and has no folder id', async () => {
+        const api = terminalBridge(withMail);
+        render(<TerminalSettings api={api} />);
+        const item = await screen.findByLabelText('1Password item');
+        expect(screen.queryByLabelText('Folder id (optional)')).toBeNull();
+        fireEvent.change(item, { target: { value: 'Mail work' } });
+        fireEvent.blur(item);
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({
+            ...withMail,
+            systems: [{ ...mail, item: 'Mail work' }],
+          }),
+        );
+        const mount = screen.getByLabelText('Mount path');
+        fireEvent.change(mount, { target: { value: '/mailbox' } });
+        fireEvent.blur(mount);
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({
+            ...withMail,
+            systems: [{ ...mail, item: 'Mail work', mountPath: '/mailbox' }],
+          }),
+        );
+      });
+
+      it('refuses a mount path that a place uses', async () => {
+        const api = terminalBridge(withMail);
+        render(<TerminalSettings api={api} />);
+        const mount = await screen.findByLabelText('Mount path');
+        fireEvent.change(mount, { target: { value: '/shared' } });
+        fireEvent.blur(mount);
+        expect((await screen.findByRole('alert')).textContent).toContain('already used');
+        expect(api.set).not.toHaveBeenCalled();
+      });
+
+      it('lists it on the character, grants it, and removes it with its grants', async () => {
+        const api = terminalBridge(withMail);
+        render(<TerminalSettings api={api} />);
+        fireEvent.click(await screen.findByLabelText('Echo uses gmail'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+              characters: [{ ...initial.characters[0], systems: ['gmail'] }],
+            }),
+          ),
+        );
+        fireEvent.click(screen.getByText('Remove system gmail'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+              systems: [],
+              characters: [{ ...initial.characters[0], systems: [] }],
+            }),
+          ),
+        );
+      });
+    });
+
     it('offers no system checkboxes while there are no systems', async () => {
       render(<TerminalSettings api={terminalBridge()} />);
       await screen.findByLabelText('Echo sees shared');

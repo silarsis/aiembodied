@@ -70,3 +70,23 @@ export const GDRIVE_CONFIG: TerminalConfig = {
     { avatarId: 'ivy', preset: 'look', places: ['shared'], systems: ['gdrive'] },
   ],
 };
+
+/**
+ * The config behind services/mirage/tests/fixtures/workspace-gmail.json: FIXED_CONFIG with one
+ * Gmail system. echo (helper), tess (trusted) and ivy (look) have it, bob does not.
+ */
+export const GMAIL_CONFIG: TerminalConfig = {
+  ...FIXED_CONFIG,
+  systems: [{ name: 'gmail', kind: 'gmail', item: 'Gmail Pippina', mountPath: '/mail' }],
+  characters: [
+    {
+      avatarId: 'echo',
+      preset: 'helper',
+      places: ['home-echo', 'shared', 'repo-docs'],
+      systems: ['gmail'],
+    },
+    { avatarId: 'bob', preset: 'look', places: ['shared'], systems: [] },
+    { avatarId: 'ivy', preset: 'look', places: ['shared'], systems: ['gmail'] },
+    { avatarId: 'tess', preset: 'trusted', places: ['shared'], systems: ['gmail'] },
+  ],
+};

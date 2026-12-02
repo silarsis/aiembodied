@@ -1,6 +1,6 @@
 /**
  * The Systems section of the Terminal page: the 1Password vault the credentials live in, and the
- * outside systems (GitHub, Google Drive) characters can be given. The page only ever names an item and a
+ * outside systems (GitHub, Google Drive, Gmail) characters can be given. The page only ever names an item and a
  * field; the credential itself is read by the terminal service and never shown here.
  */
 import { useState } from 'react';
@@ -8,6 +8,7 @@ import type { TerminalConfig } from '../../../main/src/shared/terminal/bridge-ty
 import type {
   TerminalGdriveSystem,
   TerminalGithubSystem,
+  TerminalGmailSystem,
   TerminalRepo,
   TerminalSystem,
 } from '../../../main/src/shared/terminal/types.js';
@@ -223,14 +224,15 @@ function GithubCard({
   );
 }
 
-function GdriveCard({
+/** The card of a Google system: a Drive also has an optional folder to use as its root. */
+function GoogleCard({
   system,
   taken,
   disabled,
   onChange,
   onRemove,
 }: {
-  system: TerminalGdriveSystem;
+  system: TerminalGdriveSystem | TerminalGmailSystem;
   /** The mount paths other than this system's own. */
   taken: string[];
   disabled: boolean;
@@ -239,9 +241,9 @@ function GdriveCard({
 }) {
   const [item, setItem] = useState(system.item);
   const [mountPath, setMountPath] = useState(system.mountPath);
-  const [folderId, setFolderId] = useState(system.folderId ?? '');
+  const [folderId, setFolderId] = useState(system.kind === 'gdrive' ? (system.folderId ?? '') : '');
   const mount = mountPath.trim();
-  const folder = folderId.trim();
+  const folder = system.kind === 'gdrive' ? folderId.trim() : '';
   const problem = !mount.startsWith('/')
     ? 'The mount path starts with /'
     : taken.includes(mount)
@@ -254,16 +256,20 @@ function GdriveCard({
     if (
       item.trim() === system.item &&
       mount === system.mountPath &&
-      folder === (system.folderId ?? '')
+      folder === (system.kind === 'gdrive' ? (system.folderId ?? '') : '')
     )
       return;
-    onChange({
-      name: system.name,
-      kind: 'gdrive',
-      item: item.trim(),
-      mountPath: mount,
-      ...(folder ? { folderId: folder } : {}),
-    });
+    onChange(
+      system.kind === 'gdrive'
+        ? {
+            name: system.name,
+            kind: 'gdrive',
+            item: item.trim(),
+            mountPath: mount,
+            ...(folder ? { folderId: folder } : {}),
+          }
+        : { name: system.name, kind: 'gmail', item: item.trim(), mountPath: mount },
+    );
   };
   return (
     <div className="modelsDialog__add" role="group" aria-label={`System ${system.name}`}>
@@ -283,14 +289,18 @@ function GdriveCard({
           onChange={(event) => setMountPath(event.target.value)}
           onBlur={commit}
         />
-        <label htmlFor={`system-folder-${system.name}`}>Folder id (optional)</label>
-        <input
-          id={`system-folder-${system.name}`}
-          value={folderId}
-          disabled={disabled}
-          onChange={(event) => setFolderId(event.target.value)}
-          onBlur={commit}
-        />
+        {system.kind === 'gdrive' ? (
+          <>
+            <label htmlFor={`system-folder-${system.name}`}>Folder id (optional)</label>
+            <input
+              id={`system-folder-${system.name}`}
+              value={folderId}
+              disabled={disabled}
+              onChange={(event) => setFolderId(event.target.value)}
+              onBlur={commit}
+            />
+          </>
+        ) : null}
       </div>
       {problem ? (
         <p className="kiosk__error" role="alert">
@@ -369,8 +379,8 @@ export function TerminalSystems({
             {...props}
           />
         ) : (
-          <GdriveCard
-            key={`${system.name}:${system.item}:${system.mountPath}:${system.folderId ?? ''}`}
+          <GoogleCard
+            key={`${system.name}:${system.item}:${system.mountPath}:${system.kind === 'gdrive' ? (system.folderId ?? '') : ''}`}
             system={system}
             taken={takenMountPaths(config).filter((one) => one !== system.mountPath)}
             {...props}
@@ -412,6 +422,23 @@ export function TerminalSystems({
           }
         >
           Add Google Drive
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() =>
+            saveSystems([
+              ...config.systems,
+              {
+                name: uniqueName('gmail', systemNames),
+                kind: 'gmail',
+                item: 'Gmail Pippina',
+                mountPath: '/mail',
+              },
+            ])
+          }
+        >
+          Add Gmail
         </button>
       </div>
     </div>

@@ -1,11 +1,11 @@
 # Terminal
 
-Status: In Progress (phase 3: GitHub and a read-only Google Drive, both through a 1Password vault).
+Status: In Progress (phase 3: GitHub, a read-only Google Drive and the agent's Gmail mailbox, all through a 1Password vault).
 
 An avatar can use a virtual terminal: a bash shell where it reads and writes its own files, reads parts of this
-repository, runs small Python scripts and, for characters Kevin allows, uses GitHub or Google Drive. It is [Mirage](https://github.com/strukto-ai/mirage) (`mirage-ai`, a virtual
+repository, runs small Python scripts and, for characters Kevin allows, uses GitHub, Google Drive or the agent's Gmail. It is [Mirage](https://github.com/strukto-ai/mirage) (`mirage-ai`, a virtual
 bash for agents), which runs in a container on bija and serves HTTP on `127.0.0.1:8765`. There are no real host
-programs: every command is Mirage's own. There is no network except GitHub and Google Drive for characters given those systems (see Systems).
+programs: every command is Mirage's own. There is no network except GitHub, Google Drive and Gmail for characters given those systems (see Systems).
 
 ## How it fits
 
@@ -170,7 +170,7 @@ of the app.
 
 ## Systems and the vault
 
-A system is an outside service a character can use: `github` or `gdrive` (see Google Drive below). Its credential lives in a 1Password
+A system is an outside service a character can use: `github`, `gdrive` or `gmail` (see Google Drive and Gmail below). Its credential lives in a 1Password
 vault (`terminal.vault`, default `bot`: Kevin's vault of credentials set up for agent use) as the field `field` (default `credential`) of the item `item`. Only the items named in the terminal config are ever fetched. Access
 is a per-character toggle, like places (`TerminalCharacter.systems`).
 
@@ -229,7 +229,7 @@ may not clash with a place, a repository or another system.
 - **No writes.** The mount is `mode: 'read'` and no profile adds a writable mount at it, so `cp`, `mv`, `mkdir`,
   `touch`, `>` and `tee` under it fail with "Read-only file system" and `rm` is held as an ask that still fails once
   approved. `gh` is installed only when a github system is in use.
-- **Getting the refresh token.** Run `uv run --with onepassword-sdk python services/mirage/scripts/google_drive_consent.py`
+- **Getting the refresh token.** Run `uv run --with onepassword-sdk python services/mirage/scripts/google_consent.py --service drive`
   on bija (it needs `OP_SERVICE_ACCOUNT_TOKEN` and a service account that may write to the vault, see its docstring).
   It opens Google's consent page for the read-only Drive scope, catches the answer on the OAuth client's localhost
   redirect and saves the item. Nothing is printed or written to disk. If the OAuth app is in Testing, Google expires
@@ -240,6 +240,52 @@ may not clash with a place, a repository or another system.
   and that none of the five fake values (these and the GitHub and service tokens) reaches any command output, error
   (including a refused token refresh) or MIRAGE_HOME file, that every write fails without reaching the stub, and that
   Bob, without the system, cannot see `/drive`.
+
+### Gmail
+
+A `gmail` system is `{ name, kind: 'gmail', item, mountPath }`: the agent account's mailbox
+(pippina@littlejohn.id.au), read through a read-only mount and the `gws` command (`mountPath` defaults to `/mail`).
+The mount path may not clash with a place, a repository or another system.
+
+- **Credentials.** The 1Password item `item` (default "Gmail Pippina") holds `client_id`, `client_secret` and
+  `refresh_token`, as the consent script saves them. The mount is `{ vfs: 'gmail', mode: 'read', config: { client_id,
+  client_secret, refresh_token } }` and `clis.gws` (`machine: in_process`) takes the same three; each is a pointer
+  `{ from: 'op', ref: 'op://<vault>/<item>', key: <field> }` that the daemon resolves, as for Drive. `gws` is
+  installed only while some character has a Gmail system; with two, the first one's item drives it.
+- **What an avatar sees.** `<label>/<yyyy-mm-dd>/<subject>__<id>.gmail.json` under the mount, plus a folder of
+  attachments beside a message that has them; `cat` shows the message as JSON. `gws gmail triage [--query --max]` lists
+  summaries, `gws gmail read --id` fetches one message, and `gws gmail users <group> <method> --params '{...}'` reaches
+  the raw API.
+- **Network.** `oauth2.googleapis.com` (token refresh) and `gmail.googleapis.com`, unioned with the other systems'
+  hosts like all the others: the workspace's list is the union over the systems in use, a profile's the union over that
+  character's systems (`false` with none). A character without the system has the path hidden and `gws` denied.
+- **Reads run, mail leaving the house asks.** In the profile of a character with Gmail, `gws gmail read`, `gws gmail
+  triage` and the GET leaves of Mirage 0.1.0 (`users messages list`, `get` and `attachments get`, `users labels list`,
+  `users drafts list` and `get`) are allowed. Every other `gws gmail` leaf (`send`, `reply`, `reply-all`, `forward`,
+  `users messages send` and `trash`, `users drafts create`, `update`, `delete` and `send`, and any leaf a later Mirage
+  adds) is `ask` ("Email from pippina needs Kevin's OK") in every preset that has the system, `trusted` included; for
+  `look` they are `deny`. The `gws` rules are built with the same helper as the `gh` ones (`readNode`). All other
+  `gws` services (drive, docs, sheets, slides, calendar, forms) are denied to everyone, and `gws` can only be pointed
+  at the one mailbox.
+- **The approval card.** An ask goes through the same card-only approval as a delete or a `gh` change. The card shows
+  the command line, which for a `gws` line is cut at 2,000 characters instead of 80, so Kevin reads the recipient,
+  subject and body he is approving. Approving answers the ask once and runs that one line again; an email to a
+  different address or with a different body is a different ask.
+- **No writes to the mount.** It is `mode: 'read'`, so `cp`, `mv`, `mkdir`, `touch`, `>` and `tee` under it fail.
+- **Logging.** `systems` on a log record names the Gmail system when the line has `gws` as a word or a path under its
+  mount. Output is scrubbed of Google access and refresh token shapes (`ya29.`, `1//`) like all output.
+- **Setting up.** Enable the Gmail API in the Google Cloud project of the OAuth client (project 697048008531). On
+  bija run `uv run --with onepassword-sdk python services/mirage/scripts/google_consent.py --service gmail`: it asks for
+  `gmail.readonly` and `gmail.send`, checks both were granted and that the grant is for the agent account (Gmail
+  `users/me/profile`), and saves the item "Gmail Pippina". Then Add Gmail on the Terminal page and tick it on a
+  character. As for Drive, a refresh token of an OAuth app in Testing expires after 7 days.
+- **Tests.** `services/mirage/tests/test_gmail.py` runs `workspace-gmail.json` against a real daemon, with the fake
+  1Password and a Google stub reached through the `api_base` of the mount and of `gws`. It lists and reads a message
+  through the mount and through `gws gmail triage` and `read`, checks the stub got the three fake credentials in the
+  token refresh and that none reaches any output, error or MIRAGE_HOME file, that writes under the mount fail without
+  reaching the stub, that `gws gmail send` and the other changing leaves are held (helper, trusted) or denied (look)
+  and never reach the stub, that approving one email does not approve another, that the other `gws` services are
+  denied, and that a character without the system sees neither `/mail` nor `gws`.
 
 ### Sessions after a rebuild
 
