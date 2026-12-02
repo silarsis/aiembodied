@@ -5,7 +5,7 @@ import type { TerminalConfig } from '../../src/shared/terminal/types.js';
 import type { TerminalClient } from '../../src/terminal/terminal-service.js';
 import { createTerminalTool } from '../../src/terminal/tool.js';
 import { normalizeRecord } from '../../src/diagnostics/diagnostic-record.js';
-import { FIXED_CONFIG, GDRIVE_CONFIG, GITHUB_CONFIG } from './fixed-config.js';
+import { FIXED_CONFIG, GDRIVE_CONFIG, GITHUB_CONFIG, GMAIL_CONFIG } from './fixed-config.js';
 
 const TERMINAL_TOOL_ID = 'terminal:terminal';
 const ASK =
@@ -186,6 +186,36 @@ describe('the terminal tool', () => {
     expect(client.shell).toHaveBeenLastCalledWith('aiembodied', 'echo', 'rm /shared/a.txt');
   });
 
+  it('holds an email on the card with the whole line, and runs that line once approved', async () => {
+    const send =
+      "gws gmail send --to kevin@example.com --subject 'Dinner on Friday' --body 'Hi Kevin, shall we eat at seven? I will book the table at the usual place if you say yes.'";
+    const held =
+      "gws: Email from pippina needs Kevin (ask b5c1e0aa7d21)\nrequires approval: Email from pippina needs Kevin's OK (ask b5c1e0aa7d21)\n";
+    const { registry, broker, client } = setup(
+      [
+        { text: held, isError: true },
+        { text: '{"id":"sent-1"}', isError: false },
+      ],
+      { config: GMAIL_CONFIG },
+    );
+    const result = await registry.execute(
+      TERMINAL_TOOL_ID,
+      { command: send },
+      { avatarId: 'echo' },
+    );
+    expect(String(result.data)).toContain('Waiting for Kevin to approve on the screen');
+    const [approval] = broker.list();
+    expect(approval).toMatchObject({ cardOnly: true, requestedBy: 'avatar:echo' });
+    expect(approval.summary).toBe(`run in terminal: ${send}`);
+    expect(await broker.approve(approval.id, 'voice')).toBeNull();
+    expect(await broker.approve(approval.id, 'card')).toMatchObject({
+      decision: 'approved',
+      ok: true,
+    });
+    expect(client.answerAsk).toHaveBeenCalledWith('aiembodied', 'b5c1e0aa7d21', 'allow');
+    expect(client.shell).toHaveBeenLastCalledWith('aiembodied', 'echo', send);
+  });
+
   it('asks once for the same held line', async () => {
     const { registry, broker } = setup([
       { text: ASK, isError: true },
@@ -294,6 +324,28 @@ describe('the terminal tool', () => {
       expect((await lineOf('echo', 'gh pr list')).systems).toEqual(['github']);
       expect(await lineOf('echo', 'ls /driver')).not.toHaveProperty('systems');
       expect(await lineOf('bob', 'ls /drive')).not.toHaveProperty('systems');
+    });
+
+    it('names a Gmail system for gws as a word or a path under its mount path', async () => {
+      const lineOf = async (avatarId: string, command: string) => {
+        const { registry, logger } = setup([{ text: 'ok\n', isError: false }], {
+          config: GMAIL_CONFIG,
+        });
+        await registry.execute(TERMINAL_TOOL_ID, { command }, { avatarId });
+        return logger.info.mock.calls[0][1] as Record<string, unknown>;
+      };
+      for (const command of [
+        'gws gmail triage',
+        'echo x | gws gmail send --to a@b.c --subject s --body b',
+        'sh -c "gws gmail read --id 1"',
+        'ls /mail/INBOX',
+        'cat /mail',
+      ]) {
+        expect((await lineOf('echo', command)).systems, command).toEqual(['gmail']);
+      }
+      expect(await lineOf('echo', 'ls /mailbox')).not.toHaveProperty('systems');
+      expect(await lineOf('echo', 'echo gwsx')).not.toHaveProperty('systems');
+      expect(await lineOf('bob', 'gws gmail triage')).not.toHaveProperty('systems');
     });
 
     it('leaves the field out when the line touched no system', async () => {

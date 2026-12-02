@@ -181,6 +181,42 @@ describe('sanitizeTerminalConfig', () => {
       });
     });
 
+    describe('Gmail', () => {
+      const mail = { name: 'gmail', kind: 'gmail', item: 'Gmail Pippina' };
+
+      it('defaults the mount path and has no folder id, repos or field', () => {
+        const result = sanitize({
+          systems: [mail, { ...mail, name: 'second', mountPath: '/mailbox', folderId: 'abc' }],
+        });
+        expect(result?.systems).toEqual([
+          { ...mail, mountPath: '/mail' },
+          { ...mail, name: 'second', mountPath: '/mailbox' },
+        ]);
+      });
+
+      it('drops a mailbox whose mount path clashes, whichever comes first', () => {
+        const result = sanitize({
+          systems: [
+            { ...mail, name: 'a', mountPath: '/shared' },
+            { ...mail, name: 'b', mountPath: '/scratch' },
+            { ...mail, name: 'c', mountPath: 'mail' },
+            { ...mail, name: 'd', item: 'a/b' },
+            { ...github, repos: [{ ...repo, mountPath: '/mail' }] },
+            { ...mail, name: 'e' },
+            { ...mail, name: 'f', kind: 'gdrive' },
+          ],
+        });
+        expect(result?.systems.map((system) => system.name)).toEqual(['github', 'f']);
+      });
+
+      it('keeps a mix of all three kinds', () => {
+        const result = sanitize({
+          systems: [github, { name: 'gdrive', kind: 'gdrive', item: 'Drive' }, mail],
+        });
+        expect(result?.systems.map((system) => system.kind)).toEqual(['github', 'gdrive', 'gmail']);
+      });
+    });
+
     it('falls back to the default vault for a name that cannot be in a pointer', () => {
       expect(sanitize({ vault: 'a/b' })?.vault).toBe('bot');
     });

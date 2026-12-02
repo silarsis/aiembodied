@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildWorkspace } from '../../src/terminal/workspace.js';
-import { FIXED_CONFIG, GDRIVE_CONFIG, GITHUB_CONFIG } from './fixed-config.js';
+import { FIXED_CONFIG, GDRIVE_CONFIG, GITHUB_CONFIG, GMAIL_CONFIG } from './fixed-config.js';
 
 const FIXTURE = new URL(
   '../../../../services/mirage/tests/fixtures/workspace.json',
@@ -13,6 +13,10 @@ const GITHUB_FIXTURE = new URL(
 );
 const GDRIVE_FIXTURE = new URL(
   '../../../../services/mirage/tests/fixtures/workspace-gdrive.json',
+  import.meta.url,
+);
+const GMAIL_FIXTURE = new URL(
+  '../../../../services/mirage/tests/fixtures/workspace-gmail.json',
   import.meta.url,
 );
 const NO_VAULT = { vaultToken: false };
@@ -32,6 +36,11 @@ describe('buildWorkspace', () => {
   it('matches the Google Drive fixture that services/mirage runs against a real daemon', () => {
     const fixture: unknown = JSON.parse(readFileSync(GDRIVE_FIXTURE, 'utf8'));
     expect(buildWorkspace(GDRIVE_CONFIG, VAULT)).toEqual(fixture);
+  });
+
+  it('matches the Gmail fixture that services/mirage runs against a real daemon', () => {
+    const fixture: unknown = JSON.parse(readFileSync(GMAIL_FIXTURE, 'utf8'));
+    expect(buildWorkspace(GMAIL_CONFIG, VAULT)).toEqual(fixture);
   });
 
   it('mounts read-only places read-only and writable ones with exec', () => {
@@ -397,6 +406,144 @@ describe('buildWorkspace', () => {
       };
       expect(build(ungranted).mounts['/drive']).toBeUndefined();
       expect(build(ungranted).network).toBe(false);
+    });
+  });
+
+  describe('with a Gmail system', () => {
+    type Profile = {
+      paths: { hide: string[] };
+      network?: unknown;
+      commands: Record<string, unknown>;
+      mounts?: Record<string, unknown>;
+    };
+    const build = (config = GMAIL_CONFIG, options = VAULT) =>
+      buildWorkspace(config, options) as {
+        mounts: Record<string, unknown>;
+        secrets?: unknown;
+        clis?: Record<string, unknown>;
+        network: unknown;
+        profiles: Record<string, Profile>;
+      };
+    const pointer = (key: string) => ({ from: 'op', ref: 'op://bot/Gmail Pippina', key });
+    const pointers = {
+      client_id: pointer('client_id'),
+      client_secret: pointer('client_secret'),
+      refresh_token: pointer('refresh_token'),
+    };
+    const mailHosts = ['oauth2.googleapis.com', 'gmail.googleapis.com'];
+    const ask = { decision: 'ask', reason: "Email from pippina needs Kevin's OK" };
+    const gws = (avatar: string) =>
+      build().profiles[`avatar-${avatar}`].commands.gws as Record<string, Record<string, unknown>>;
+
+    it('mounts the mailbox read-only and installs gws, each with a pointer for every credential', () => {
+      const workspace = build();
+      expect(workspace.mounts['/mail']).toEqual({ vfs: 'gmail', mode: 'read', config: pointers });
+      expect(workspace.clis).toEqual({
+        gws: { cli: 'gws', machine: 'in_process', config: pointers },
+      });
+      expect(workspace.secrets).toEqual({ op: { source: '1password' } });
+    });
+
+    it('allows only the Gmail hosts, for the workspace and for each character with the mailbox', () => {
+      const workspace = build();
+      expect(workspace.network).toEqual({ allowed_domains: mailHosts });
+      for (const avatar of ['echo', 'ivy', 'tess']) {
+        expect(workspace.profiles[`avatar-${avatar}`].network).toEqual({
+          allowed_domains: mailHosts,
+        });
+      }
+      expect(workspace.profiles['avatar-bob'].network).toBe(false);
+    });
+
+    it('unions the hosts with the other systems in use', () => {
+      const config = {
+        ...GMAIL_CONFIG,
+        systems: [...GDRIVE_CONFIG.systems, ...GMAIL_CONFIG.systems],
+        characters: [{ ...GMAIL_CONFIG.characters[0], systems: ['gdrive', 'gmail'] }],
+      };
+      const workspace = build(config);
+      expect(workspace.network).toEqual({
+        allowed_domains: [
+          'oauth2.googleapis.com',
+          'www.googleapis.com',
+          'docs.googleapis.com',
+          'sheets.googleapis.com',
+          'slides.googleapis.com',
+          'gmail.googleapis.com',
+        ],
+      });
+      expect(Object.keys(workspace.clis ?? {})).toEqual(['gws']);
+    });
+
+    it('lets a character with the mailbox read, and asks before any other Gmail command', () => {
+      for (const avatar of ['echo', 'tess']) {
+        const { gmail } = gws(avatar);
+        expect(gmail['*']).toEqual(ask);
+        expect(gmail.read).toBe('allow');
+        expect(gmail.triage).toBe('allow');
+        expect(gmail.users).toEqual({
+          drafts: { get: 'allow', list: 'allow' },
+          labels: { list: 'allow' },
+          messages: { attachments: { get: 'allow' }, get: 'allow', list: 'allow' },
+        });
+        for (const leaf of ['send', 'reply', 'reply-all', 'forward']) {
+          expect(gmail).not.toHaveProperty(leaf);
+        }
+      }
+    });
+
+    it('denies writes to a look character with the mailbox', () => {
+      const { gmail } = gws('ivy');
+      expect(gmail['*']).toMatchObject({ decision: 'deny' });
+      expect(gmail.read).toBe('allow');
+    });
+
+    it('denies every other Google service to everyone with the mailbox', () => {
+      for (const avatar of ['echo', 'ivy', 'tess']) {
+        expect(gws(avatar)['*']).toMatchObject({ decision: 'deny' });
+        for (const service of ['drive', 'docs', 'sheets', 'slides', 'calendar', 'forms']) {
+          expect(gws(avatar)).not.toHaveProperty(service);
+        }
+      }
+    });
+
+    it('denies gws and hides the mailbox from a character without it', () => {
+      const bob = build().profiles['avatar-bob'];
+      expect(bob.commands.gws).toEqual({
+        decision: 'deny',
+        reason: 'This character has no mail access',
+      });
+      expect(bob.paths.hide).toContain('/mail');
+      for (const avatar of ['echo', 'ivy', 'tess']) {
+        expect(build().profiles[`avatar-${avatar}`].paths.hide).not.toContain('/mail');
+      }
+    });
+
+    it('adds no gh, no GitHub host and no writable mount when only the mailbox is in play', () => {
+      const workspace = build();
+      expect(workspace.clis).not.toHaveProperty('gh');
+      expect(JSON.stringify(workspace.network)).not.toContain('github');
+      for (const profile of Object.values(workspace.profiles)) {
+        expect(profile.mounts ?? {}).not.toHaveProperty('/mail');
+      }
+    });
+
+    it('installs no gws and has no gws rule without a mailbox in play', () => {
+      for (const workspace of [
+        build(GMAIL_CONFIG, NO_VAULT),
+        build({ ...GMAIL_CONFIG, systems: [] }),
+        build({
+          ...GMAIL_CONFIG,
+          characters: GMAIL_CONFIG.characters.map((character) => ({ ...character, systems: [] })),
+        }),
+      ]) {
+        expect(workspace.mounts['/mail']).toBeUndefined();
+        expect(workspace.clis).toBeUndefined();
+        expect(workspace.network).toBe(false);
+        for (const profile of Object.values(workspace.profiles)) {
+          expect(profile.commands).not.toHaveProperty('gws');
+        }
+      }
     });
   });
 });

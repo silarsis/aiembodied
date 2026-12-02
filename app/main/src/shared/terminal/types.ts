@@ -14,7 +14,7 @@ export const TERMINAL_PRESETS = ['look', 'helper', 'trusted'] as const;
 export type TerminalPreset = (typeof TERMINAL_PRESETS)[number];
 
 /** The kinds of outside system a character can be given; each is reached through the 1Password vault. */
-export const TERMINAL_SYSTEM_KINDS = ['github', 'gdrive'] as const;
+export const TERMINAL_SYSTEM_KINDS = ['github', 'gdrive', 'gmail'] as const;
 
 /** A GitHub repository shown read-only at `mountPath`, and what `gh` may be pointed at. */
 export interface TerminalRepo {
@@ -43,7 +43,7 @@ export interface TerminalGithubSystem {
 
 /**
  * A read-only Google Drive shown at `mountPath`. The 1Password item titled `item` holds the fields
- * `client_id`, `client_secret` and `refresh_token` that services/mirage/scripts/google_drive_consent.py saves.
+ * `client_id`, `client_secret` and `refresh_token` that services/mirage/scripts/google_consent.py saves.
  */
 export interface TerminalGdriveSystem {
   /** Lowercase letters, digits and hyphens; unique. */
@@ -57,8 +57,23 @@ export interface TerminalGdriveSystem {
   folderId?: string;
 }
 
+/**
+ * The agent account's Gmail mailbox, shown read-only at `mountPath` and reached with `gws gmail`.
+ * The 1Password item titled `item` holds the fields `client_id`, `client_secret` and `refresh_token`
+ * that services/mirage/scripts/google_consent.py saves.
+ */
+export interface TerminalGmailSystem {
+  /** Lowercase letters, digits and hyphens; unique. */
+  name: string;
+  kind: 'gmail';
+  /** The 1Password item's title. */
+  item: string;
+  /** Absolute posix path the avatar sees, such as /mail. */
+  mountPath: string;
+}
+
 /** An outside system a character can use. */
-export type TerminalSystem = TerminalGithubSystem | TerminalGdriveSystem;
+export type TerminalSystem = TerminalGithubSystem | TerminalGdriveSystem | TerminalGmailSystem;
 
 export interface TerminalCharacter {
   avatarId: string;

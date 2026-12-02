@@ -58,12 +58,19 @@ const GDRIVE_HOSTS = [
   'sheets.googleapis.com',
   'slides.googleapis.com',
 ];
+/** What the gmail mount and `gws gmail` talk to: the token endpoint and the Gmail API (GMAIL_API_BASE). */
+const GMAIL_HOSTS = ['oauth2.googleapis.com', 'gmail.googleapis.com'];
 const HOSTS: Record<TerminalSystem['kind'], string[]> = {
   github: GITHUB_HOSTS,
   gdrive: GDRIVE_HOSTS,
+  gmail: GMAIL_HOSTS,
 };
-/** The Drive item's fields, as google_drive_consent.py saves them. */
-const GDRIVE_FIELDS = ['client_id', 'client_secret', 'refresh_token'] as const;
+/** The Google items' fields, as google_consent.py saves them. */
+const GOOGLE_FIELDS = ['client_id', 'client_secret', 'refresh_token'] as const;
+const GMAIL_ASK = { decision: 'ask', reason: "Email from pippina needs Kevin's OK" };
+const GMAIL_READ_ONLY = { decision: 'deny', reason: 'This character may only read the mail' };
+const NO_GMAIL = { decision: 'deny', reason: 'This character has no mail access' };
+const GWS_ONLY_GMAIL = { decision: 'deny', reason: 'Only Gmail is available through gws' };
 /**
  * The gh commands that only read GitHub (Mirage's own list of leaves without `write`). Mirage's
  * policy tree can't address "writes", so every other leaf, including ones a later Mirage adds,
@@ -117,14 +124,30 @@ const GH_READS = [
   'workflow view',
 ];
 
+/**
+ * The `gws gmail` commands that only read (Mirage's gws leaves without `write`: the helper verbs
+ * `read` and `triage`, and the GET leaves of Discovery methods.py). Everything else under
+ * `gws gmail`, such as send, reply, forward, trash and drafts changes, falls to the `*` rule.
+ */
+const GWS_GMAIL_READS = [
+  'read',
+  'triage',
+  'users drafts get',
+  'users drafts list',
+  'users labels list',
+  'users messages attachments get',
+  'users messages get',
+  'users messages list',
+];
+
 interface ReadNode {
   [word: string]: ReadNode | 'allow';
 }
 
-/** GH_READS as the nested `commands` node Mirage reads (`issue: { list: 'allow' }`). */
-function readNode(): ReadNode {
+/** A list of read leaves as the nested `commands` node Mirage reads (`issue: { list: 'allow' }`). */
+function readNode(leaves: string[]): ReadNode {
   const root: ReadNode = {};
-  for (const leaf of GH_READS) {
+  for (const leaf of leaves) {
     const words = leaf.split(' ');
     const last = words.pop() ?? leaf;
     let node = root;
@@ -134,7 +157,7 @@ function readNode(): ReadNode {
         next = {};
         node[word] = next;
       }
-      if (next === 'allow') throw new Error(`gh read ${leaf} sits under another read`);
+      if (next === 'allow') throw new Error(`read ${leaf} sits under another read`);
       node = next;
     }
     node[last] = 'allow';
@@ -149,7 +172,7 @@ function readNode(): ReadNode {
 function ghRules(write: typeof GITHUB_ASK | typeof GITHUB_READ_ONLY): Record<string, unknown> {
   return {
     '*': write,
-    ...readNode(),
+    ...readNode(GH_READS),
     api: {
       '*': 'allow',
       '--method': { '*': write, values: { GET: 'allow' } },
@@ -158,6 +181,11 @@ function ghRules(write: typeof GITHUB_ASK | typeof GITHUB_READ_ONLY): Record<str
       '--input': write,
     },
   };
+}
+
+/** The `gws` rules: only Gmail, whose reads are allowed and every other leaf gets `write`. */
+function gwsRules(write: typeof GMAIL_ASK | typeof GMAIL_READ_ONLY): Record<string, unknown> {
+  return { '*': GWS_ONLY_GMAIL, gmail: { '*': write, ...readNode(GWS_GMAIL_READS) } };
 }
 
 /** The commands a `look` character may run: they only read. */
@@ -182,15 +210,16 @@ const READ_ONLY_COMMANDS = [
   'date',
 ];
 
-/** `gh`'s rule for a character; undefined while no system is in play (`gh` isn't installed then). */
-type GhRule = Record<string, unknown> | undefined;
+/** `gh`'s or `gws`'s rule for a character; undefined while no system needs it (it isn't installed then). */
+type CliRule = Record<string, unknown> | undefined;
 
-function commandsFor(preset: TerminalPreset, gh: GhRule): Record<string, unknown> {
+function commandsFor(preset: TerminalPreset, gh: CliRule, gws: CliRule): Record<string, unknown> {
   if (preset === 'look') {
     return {
       '*': 'deny',
       ...Object.fromEntries(READ_ONLY_COMMANDS.map((name) => [name, 'allow'])),
       ...(gh ? { gh } : {}),
+      ...(gws ? { gws } : {}),
     };
   }
   const commands: Record<string, unknown> = {
@@ -209,6 +238,7 @@ function commandsFor(preset: TerminalPreset, gh: GhRule): Record<string, unknown
     commands.gh = { decision: 'ask', reason: "GitHub needs Kevin's OK" };
   }
   if (gh) commands.gh = gh;
+  if (gws) commands.gws = gws;
   return commands;
 }
 
@@ -227,6 +257,11 @@ function readOnlyMounts(
 /** Where the daemon reads a credential: a pointer into the vault, never the value. */
 function pointerFor(vault: string, item: string, key: string): Record<string, string> {
   return { from: 'op', ref: `op://${vault}/${item}`, key };
+}
+
+/** The three pointers of a Google item that google_consent.py saved. */
+function googlePointers(vault: string, item: string): Record<string, Record<string, string>> {
+  return Object.fromEntries(GOOGLE_FIELDS.map((key) => [key, pointerFor(vault, item, key)]));
 }
 
 /** The hosts the given systems need, without repeats. */
@@ -250,15 +285,21 @@ function profileOf(
   const granted = new Set(character.systems);
   const ownSystems = used.filter((system) => granted.has(system.name));
   const hasGithub = ownSystems.some((system) => system.kind === 'github');
+  const hasGmail = ownSystems.some((system) => system.kind === 'gmail');
   const hiddenSystemPaths = used
     .filter((system) => !granted.has(system.name))
     .flatMap(mountPathsOf);
   const hosts = hostsOf(ownSystems);
-  const gh: GhRule = !used.some((system) => system.kind === 'github')
+  const gh: CliRule = !used.some((system) => system.kind === 'github')
     ? undefined
     : hasGithub
       ? ghRules(character.preset === 'look' ? GITHUB_READ_ONLY : GITHUB_ASK)
       : NO_GITHUB;
+  const gws: CliRule = !used.some((system) => system.kind === 'gmail')
+    ? undefined
+    : hasGmail
+      ? gwsRules(character.preset === 'look' ? GMAIL_READ_ONLY : GMAIL_ASK)
+      : NO_GMAIL;
   return {
     cwd: homeOf(character, places),
     paths: {
@@ -267,7 +308,7 @@ function profileOf(
         ...hiddenSystemPaths,
       ],
     },
-    commands: commandsFor(character.preset, gh),
+    commands: commandsFor(character.preset, gh, gws),
     // The command list alone doesn't make `look` read-only: `>` redirection, `sort -o` and
     // `find -delete` write through a writable mount, so the profile weakens the mounts to read.
     ...(character.preset === 'look' ? { mounts: readOnlyMounts(character, places) } : {}),
@@ -316,16 +357,20 @@ export function buildWorkspace(
           },
         };
       }
-    } else {
+    } else if (system.kind === 'gdrive') {
       mounts[system.mountPath] = {
         vfs: 'gdrive',
         mode: 'read',
         config: {
-          ...Object.fromEntries(
-            GDRIVE_FIELDS.map((key) => [key, pointerFor(config.vault, system.item, key)]),
-          ),
+          ...googlePointers(config.vault, system.item),
           ...(system.folderId === undefined ? {} : { folder_id: system.folderId }),
         },
+      };
+    } else {
+      mounts[system.mountPath] = {
+        vfs: 'gmail',
+        mode: 'read',
+        config: googlePointers(config.vault, system.item),
       };
     }
   }
@@ -338,22 +383,36 @@ export function buildWorkspace(
   }
   const github = used.find((system) => system.kind === 'github');
   const firstRepo = github?.repos[0];
+  const gmail = used.find((system) => system.kind === 'gmail');
   const hosts = hostsOf(used);
   return {
     mounts,
     ...(used.length > 0 ? { secrets: { op: { source: '1password' } } } : {}),
-    ...(github
+    ...(github || gmail
       ? {
-          // One `gh` for now: the first GitHub system's token drives it.
           clis: {
-            gh: {
-              cli: 'gh',
-              machine: 'in_process',
-              config: {
-                token: pointerFor(config.vault, github.item, github.field),
-                ...(firstRepo ? { repo: `${firstRepo.owner}/${firstRepo.repo}` } : {}),
-              },
-            },
+            // One `gh` and one `gws` for now: the first system of each kind drives it.
+            ...(github
+              ? {
+                  gh: {
+                    cli: 'gh',
+                    machine: 'in_process',
+                    config: {
+                      token: pointerFor(config.vault, github.item, github.field),
+                      ...(firstRepo ? { repo: `${firstRepo.owner}/${firstRepo.repo}` } : {}),
+                    },
+                  },
+                }
+              : {}),
+            ...(gmail
+              ? {
+                  gws: {
+                    cli: 'gws',
+                    machine: 'in_process',
+                    config: googlePointers(config.vault, gmail.item),
+                  },
+                }
+              : {}),
           },
         }
       : {}),
