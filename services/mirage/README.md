@@ -28,7 +28,7 @@ $env:MIRAGE_AUTH_TOKEN = '<token>'
 
 Environment: `MIRAGE_AUTH_TOKEN` (required, the daemon token; passed in through a temporary env file that is deleted
 afterwards), `MIRAGE_RUNTIME`, and `OP_SERVICE_ACCOUNT_TOKEN` (optional, a read-only 1Password service account; goes in
-the same env file, and lets the daemon resolve the `op://` pointers of GitHub systems; the `1password` extra installs
+the same env file, and lets the daemon resolve the `op://` pointers of GitHub, Drive and Gmail systems; the `1password` extra installs
 its SDK). Inside the container `MIRAGE_AUTH_MODE=token`, `MIRAGE_HOME=/mirage` and
 `UV_CACHE_DIR=/uvcache`; the volumes `aiembodied-mirage-home` (workspaces, which survive a restart) and
 `aiembodied-mirage-uv` (package cache) keep state. After a container restart the workspace comes back `stopped`;
@@ -37,13 +37,14 @@ its SDK). Inside the container `MIRAGE_AUTH_MODE=token`, `MIRAGE_HOME=/mirage` a
 The app side reads `MIRAGE_URL` (default `http://127.0.0.1:8765`) and keeps the token as the secret `MIRAGE_AUTH_TOKEN`;
 `TERMINAL_ENABLED=0` switches the terminal off.
 
-## google_drive_consent.py
+## google_consent.py
 
-`scripts/google_drive_consent.py` is run once by a person to give the terminal's read-only Drive system a refresh
-token: `uv run --with onepassword-sdk python services/mirage/scripts/google_drive_consent.py`. It reads the OAuth
-client from the vault, opens Google's consent page for `drive.readonly`, catches the answer on the client's
-localhost redirect and saves the item "Google Drive Pippina" (`client_id`, `client_secret`, `refresh_token`) back to
-the vault. It needs `OP_SERVICE_ACCOUNT_TOKEN` and write access to the vault (`OP_RW_TOKEN`, or `--rw-item`); see its
+`scripts/google_consent.py` is run once by a person to give one of the terminal's Google systems a refresh token:
+`uv run --with onepassword-sdk python services/mirage/scripts/google_consent.py --service drive` (or `--service gmail`).
+It reads the OAuth client from the vault, opens Google's consent page (`drive.readonly`, or `gmail.readonly` and
+`gmail.send`), catches the answer on the client's localhost redirect, checks the grant is for the agent account and
+saves the item "Google Drive Pippina" or "Gmail Pippina" (`client_id`, `client_secret`, `refresh_token`) back to the
+vault. It needs `OP_SERVICE_ACCOUNT_TOKEN` and write access to the vault (`OP_RW_TOKEN`, or `--rw-item`); see its
 docstring for the options. A refresh token of an OAuth app in Testing expires after 7 days; run it again then.
 
 ## Limits
@@ -56,7 +57,8 @@ docstring for the options. A refresh token of an OAuth app in Testing expires af
 ## Tests
 
 `tests/test_gdrive.py` runs `tests/fixtures/workspace-gdrive.json` (GitHub and a read-only Drive) with a
-small HTTP stub for Google, and `tests/test_stale_session.py` checks that a session kept across a daemon restart holds
+small HTTP stub for Google, `tests/test_gmail.py` runs `tests/fixtures/workspace-gmail.json` (a read-only mailbox and
+`gws`) the same way, and `tests/test_stale_session.py` checks that a session kept across a daemon restart holds
 the old profile rules and that delete and create replaces it. `tests/daemon_support.py` starts the daemons.
 `tests/test_github.py` runs `tests/fixtures/workspace-github.json` through `tests/fake_op_daemon.py`, a
 launcher that replaces the 1Password client with a stub, and checks that no secret reaches an avatar or a file. It

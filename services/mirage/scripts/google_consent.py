@@ -1,10 +1,16 @@
-"""One-time Google consent for the terminal's read-only Drive mount.
+"""One-time Google consent for the terminal's Google systems (read-only Drive, or Gmail).
 
-Run by a person, not the app: it opens Google's consent page for a read-only Drive grant, catches the
-answer on the OAuth client's localhost redirect, and saves the refresh token straight into 1Password.
-No secret is printed or written to disk.
+Run by a person, not the app: it opens Google's consent page for the grant, catches the answer on the
+OAuth client's localhost redirect, and saves the refresh token straight into 1Password. No secret is
+printed or written to disk.
 
-    uv run --with onepassword-sdk python services/mirage/scripts/google_drive_consent.py
+    uv run --with onepassword-sdk python services/mirage/scripts/google_consent.py --service drive
+    uv run --with onepassword-sdk python services/mirage/scripts/google_consent.py --service gmail
+
+`drive` asks for drive.readonly and saves the item "Google Drive Pippina". `gmail` asks for
+gmail.readonly and gmail.send (the terminal reads the mailbox, and sends only after Kevin approves on
+the card) and saves "Gmail Pippina". The Drive or Gmail API must be enabled in the OAuth client's
+Google Cloud project first.
 
 Needs OP_SERVICE_ACCOUNT_TOKEN (read access to the vault, from the repo's .env or the environment).
 Writing the new item needs a service account that may write to the vault: OP_RW_TOKEN, or else the
@@ -23,6 +29,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from onepassword.client import Client
@@ -30,9 +38,41 @@ from onepassword.types import ItemCategory, ItemCreateParams, ItemField, ItemFie
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
-ABOUT_URL = "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)"
-SCOPE = "https://www.googleapis.com/auth/drive.readonly"
-INTEGRATION = {"integration_name": "aiembodied-drive-consent", "integration_version": "0.1"}
+INTEGRATION = {"integration_name": "aiembodied-google-consent", "integration_version": "0.1"}
+
+
+@dataclass(frozen=True)
+class Service:
+    name: str
+    scopes: tuple[str, ...]
+    title: str
+    # Asks the service who the grant is for; its error body names the cause (such as an API not enabled).
+    profile_url: str
+    profile_email: Callable[[dict], str]
+    allows: str
+    note: str
+
+
+SERVICES = {
+    "drive": Service(
+        name="Drive",
+        scopes=("https://www.googleapis.com/auth/drive.readonly",),
+        title="Google Drive Pippina",
+        profile_url="https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)",
+        profile_email=lambda body: body["user"]["emailAddress"],
+        allows="read-only Drive access",
+        note="Read-only Google Drive grant for {email}, made for the aiembodied terminal.",
+    ),
+    "gmail": Service(
+        name="Gmail",
+        scopes=("https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send"),
+        title="Gmail Pippina",
+        profile_url="https://gmail.googleapis.com/gmail/v1/users/me/profile",
+        profile_email=lambda body: body["emailAddress"],
+        allows="reading and sending Gmail",
+        note="Gmail read and send grant for {email}, made for the aiembodied terminal.",
+    ),
+}
 
 
 def env_token(name: str) -> str:
@@ -106,15 +146,15 @@ def post_form(url: str, data: dict[str, str]) -> dict:
         return json.load(response)
 
 
-def drive_email(access_token: str) -> str:
-    request = urllib.request.Request(ABOUT_URL, headers={"Authorization": f"Bearer {access_token}"})
+def grant_email(service: Service, access_token: str) -> str:
+    request = urllib.request.Request(service.profile_url, headers={"Authorization": f"Bearer {access_token}"})
     try:
         with urllib.request.urlopen(request) as response:
-            return json.load(response)["user"]["emailAddress"]
+            return service.profile_email(json.load(response))
     except urllib.error.HTTPError as error:
         # Google's error body names the cause (such as an API not enabled in the client's project) and holds no token.
         detail = error.read().decode("utf-8", "replace")
-        raise SystemExit(f"Drive refused the new grant ({error.code}): {detail}") from None
+        raise SystemExit(f"{service.name} refused the new grant ({error.code}): {detail}") from None
 
 
 async def main() -> None:
@@ -122,9 +162,12 @@ async def main() -> None:
     parser.add_argument("--vault", default="bot")
     parser.add_argument("--client-item", default="Google OAuth - Serverless Game")
     parser.add_argument("--rw-item", default="Service Account Auth Token: pippina-rw-2")
-    parser.add_argument("--title", default="Google Drive Pippina")
+    parser.add_argument("--service", choices=sorted(SERVICES), default="drive")
+    parser.add_argument("--title", help="the new item's title (default: the service's usual one)")
     parser.add_argument("--account", default="pippina@littlejohn.id.au")
     args = parser.parse_args()
+    service = SERVICES[args.service]
+    title = args.title or service.title
 
     read_token = env_token("OP_SERVICE_ACCOUNT_TOKEN")
     if not read_token:
@@ -146,7 +189,7 @@ async def main() -> None:
                 "client_id": client_id,
                 "redirect_uri": redirect_uri,
                 "response_type": "code",
-                "scope": SCOPE,
+                "scope": " ".join(service.scopes),
                 "access_type": "offline",
                 # Your browser may be signed in to your own account: pick or add the agent account.
                 "prompt": "consent select_account",
@@ -157,7 +200,7 @@ async def main() -> None:
             }
         )
     )
-    print(f"Sign in as {args.account} and allow read-only Drive access.")
+    print(f"Sign in as {args.account} and allow {service.allows}.")
     print("If the wrong account is used, open this link in a private window instead:\n")
     print(url + "\n")
     webbrowser.open(url)
@@ -177,9 +220,12 @@ async def main() -> None:
     refresh_token = grant.get("refresh_token")
     if not refresh_token:
         raise SystemExit("Google gave no refresh token; remove the app's access for the account and run again.")
-    if SCOPE not in grant.get("scope", "").split():
-        raise SystemExit(f"Google granted {grant.get('scope')!r}, not read-only Drive.")
-    email = drive_email(grant["access_token"])
+    missing = [scope for scope in service.scopes if scope not in grant.get("scope", "").split()]
+    if missing:
+        raise SystemExit(
+            f"Google did not grant {', '.join(missing)} (granted {grant.get('scope')!r}); nothing was saved."
+        )
+    email = grant_email(service, grant["access_token"])
     if email.lower() != args.account.lower():
         raise SystemExit(f"That grant is for {email}, not {args.account}; nothing was saved.")
 
@@ -198,16 +244,16 @@ async def main() -> None:
         ItemCreateParams(
             category=ItemCategory.APICREDENTIALS,
             vault_id=vault_id,
-            title=args.title,
+            title=title,
             fields=[
                 ItemField(id="client_id", title="client_id", field_type=ItemFieldType.TEXT, value=client_id),
                 ItemField(id="client_secret", title="client_secret", field_type=concealed, value=client_secret),
                 ItemField(id="refresh_token", title="refresh_token", field_type=concealed, value=refresh_token),
             ],
-            notes=f"Read-only Google Drive grant for {email}, made for the aiembodied terminal.",
+            notes=service.note.format(email=email),
         )
     )
-    print(f"Saved {args.title!r} in {args.vault!r} for {email} (read-only Drive).")
+    print(f"Saved {title!r} in {args.vault!r} for {email} ({service.allows}).")
 
 
 if __name__ == "__main__":
