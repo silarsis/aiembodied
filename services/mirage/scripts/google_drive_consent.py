@@ -19,6 +19,7 @@ import http.server
 import json
 import os
 import secrets
+import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -107,8 +108,13 @@ def post_form(url: str, data: dict[str, str]) -> dict:
 
 def drive_email(access_token: str) -> str:
     request = urllib.request.Request(ABOUT_URL, headers={"Authorization": f"Bearer {access_token}"})
-    with urllib.request.urlopen(request) as response:
-        return json.load(response)["user"]["emailAddress"]
+    try:
+        with urllib.request.urlopen(request) as response:
+            return json.load(response)["user"]["emailAddress"]
+    except urllib.error.HTTPError as error:
+        # Google's error body names the cause (such as an API not enabled in the client's project) and holds no token.
+        detail = error.read().decode("utf-8", "replace")
+        raise SystemExit(f"Drive refused the new grant ({error.code}): {detail}") from None
 
 
 async def main() -> None:

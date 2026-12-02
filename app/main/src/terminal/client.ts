@@ -53,6 +53,11 @@ export interface MirageClientOptions {
   timeoutMs?: number;
   /** Timeout of a shell line; Mirage stops a line after 60 s itself. Default 75 s. */
   shellTimeoutMs?: number;
+  /**
+   * Timeout of creating or starting the workspace. Default 60 s: Mirage fetches every op:// pointer
+   * from 1Password and builds the github and gdrive mounts inside that call, which outlasted 10 s on bija.
+   */
+  workspaceTimeoutMs?: number;
 }
 
 export class MirageClient {
@@ -82,7 +87,14 @@ export class MirageClient {
    */
   async createOrReplaceWorkspace(id: string, config: unknown): Promise<WorkspaceOutcome> {
     const create = () =>
-      this.request('POST', '/v1/workspaces', { id, config }, 'create the workspace', [409]);
+      this.request(
+        'POST',
+        '/v1/workspaces',
+        { id, config },
+        'create the workspace',
+        [409],
+        this.workspaceTimeout(),
+      );
     const replaced = (await create()).status === 409;
     if (replaced) {
       await this.request(
@@ -91,7 +103,14 @@ export class MirageClient {
         undefined,
         'delete the old workspace',
       );
-      await this.request('POST', '/v1/workspaces', { id, config }, 'create the workspace');
+      await this.request(
+        'POST',
+        '/v1/workspaces',
+        { id, config },
+        'create the workspace',
+        [],
+        this.workspaceTimeout(),
+      );
     }
     const detail = await this.request(
       'GET',
@@ -106,6 +125,8 @@ export class MirageClient {
         `/v1/workspaces/${encodeURIComponent(id)}/start`,
         undefined,
         'start the workspace',
+        [],
+        this.workspaceTimeout(),
       );
     }
     return { replaced, started };
@@ -157,6 +178,10 @@ export class MirageClient {
       { answer, scope: 'once' },
       `answer ask ${askId}`,
     );
+  }
+
+  private workspaceTimeout(): number {
+    return this.options.workspaceTimeoutMs ?? 60_000;
   }
 
   private async request(
