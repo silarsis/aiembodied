@@ -31,8 +31,9 @@ What exists so far (phases 1 to 4):
   only the search tools reach them.
 - **Summaries.** In the background, an LLM (any OpenAI-compatible endpoint; the local Qwen by
   default) summarises each conversation once it has been quiet for ten minutes, with a title,
-  topic tags and any durable facts it finds. Facts go live at once (author `extractor`) and can
-  replace a fact they contradict. Each closed day is then summarised from its conversations, and
+  topic tags and any durable facts it finds. Facts go live at once (author `extractor`), point at
+  the messages they came from (`source_message_ids`) and can replace a fact they contradict. Each
+  closed day is then summarised from its conversations, and
   each week (from Monday) and month from its days. All of it is searchable, and the timeline
   and the brief use it. The work only runs while the client is idle (it says when a turn starts
   and ends through `/v1/activity`), so it never competes with a live conversation for the model.

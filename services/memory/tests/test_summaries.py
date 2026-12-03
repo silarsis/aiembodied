@@ -57,6 +57,34 @@ def test_a_quiet_conversation_is_summarised_titled_and_its_facts_saved(summary_c
     assert run(summary_client, T0 + timedelta(minutes=20)) == []
 
 
+def test_extracted_facts_point_at_the_numbered_lines_they_came_from(summary_client, llm):
+    session = uuid4()
+    first = message(session, "user", "I'm repainting the shed green", 0)
+    second = message(session, "assistant", "Maybe try blue?", 1)
+    third = message(session, "user", "No, green it is", 2)
+    post(summary_client, first, second, third)
+
+    def reply(prompt):
+        return {
+            "title": "Shed",
+            "summary": "The user is repainting the shed.",
+            "topics": [],
+            "facts": [
+                {"text": "The user is painting the shed green.", "sources": [1, 3, 3, 2.5, "x", 99, 0, -1]},
+                {"text": "The user has a shed.", "sources": "1"},
+            ],
+        }
+
+    llm.reply = reply
+    run(summary_client, T0 + timedelta(minutes=11))
+    assert "[1] User: I'm repainting the shed green" in llm.prompts[0]
+    assert "[3] User: No, green it is" in llm.prompts[0]
+    by_text = {f["text"]: f for f in summary_client.get("/v1/facts").json()["facts"]}
+    painted = by_text["The user is painting the shed green."]
+    assert painted["source_message_ids"] == [first["id"], third["id"]]
+    assert by_text["The user has a shed."]["source_message_ids"] == []
+
+
 def test_a_late_message_makes_the_summary_due_again(summary_client, llm):
     session = uuid4()
     post(summary_client, message(session, "user", "first thing", 0))
