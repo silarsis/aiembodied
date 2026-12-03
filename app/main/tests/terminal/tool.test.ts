@@ -5,7 +5,13 @@ import type { TerminalConfig } from '../../src/shared/terminal/types.js';
 import type { TerminalClient } from '../../src/terminal/terminal-service.js';
 import { createTerminalTool } from '../../src/terminal/tool.js';
 import { normalizeRecord } from '../../src/diagnostics/diagnostic-record.js';
-import { FIXED_CONFIG, GDRIVE_CONFIG, GITHUB_CONFIG, GMAIL_CONFIG } from './fixed-config.js';
+import {
+  DISCORD_CONFIG,
+  FIXED_CONFIG,
+  GDRIVE_CONFIG,
+  GITHUB_CONFIG,
+  GMAIL_CONFIG,
+} from './fixed-config.js';
 
 const TERMINAL_TOOL_ID = 'terminal:terminal';
 const ASK =
@@ -131,7 +137,9 @@ describe('the terminal tool', () => {
     const status =
       'github.com\n  ✓ Logged in to github.com account pippina-bot (Mirage configuration)\n' +
       '  - Token: github_pat_11ABCDEFG0123456789abc_**********\n' +
-      'ghp_abcdefABCDEF0123456789abcdefABCDEF0123 ops_eyJhbGciOi-x_y ya29.a0Abc-def_1 1//0gAbcdefghijklmnopqrstuvwxyz\n';
+      'ghp_abcdefABCDEF0123456789abcdefABCDEF0123 ops_eyJhbGciOi-x_y ya29.a0Abc-def_1 1//0gAbcdefghijklmnopqrstuvwxyz\n' +
+      // Built from parts so secret scanning doesn't take the made-up token for a real one.
+      `bot ${['MTA0MjU4NzY5MDEyMzQ1Njc4OQ', 'GabcDe', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('.')} end\n`;
     const { registry, logger } = setup([{ text: status, isError: false }]);
     const result = await registry.execute(
       TERMINAL_TOOL_ID,
@@ -139,7 +147,15 @@ describe('the terminal tool', () => {
       { avatarId: 'echo' },
     );
     const logged = JSON.stringify(logger.info.mock.calls);
-    for (const secret of ['github_pat_11ABC', 'ghp_abc', 'ops_eyJ', 'ya29.a0', '1//0gAbc']) {
+    for (const secret of [
+      'github_pat_11ABC',
+      'ghp_abc',
+      'ops_eyJ',
+      'ya29.a0',
+      '1//0gAbc',
+      'MTA0MjU4',
+      'GabcDe',
+    ]) {
       expect(JSON.stringify(result)).not.toContain(secret);
       expect(logged).not.toContain(secret);
     }
@@ -214,6 +230,50 @@ describe('the terminal tool', () => {
     });
     expect(client.answerAsk).toHaveBeenCalledWith('aiembodied', 'b5c1e0aa7d21', 'allow');
     expect(client.shell).toHaveBeenLastCalledWith('aiembodied', 'echo', send);
+  });
+
+  it('holds a Discord edit on the card with the whole line, and runs that line once approved', async () => {
+    const edit =
+      "discord edit --channel 123456789012345678 --message 234567890123456789 --text 'Dinner is at seven on Friday, not six. Sorry for the mix-up, everyone, see you there.'";
+    const held =
+      "discord: Editing or deleting a Discord message needs Kevin's OK (ask c7d2e1f0a9b8)\nrequires approval: Editing or deleting a Discord message needs Kevin's OK (ask c7d2e1f0a9b8)\n";
+    const { registry, broker, client } = setup(
+      [
+        { text: held, isError: true },
+        { text: '{"id":"234567890123456789"}', isError: false },
+      ],
+      { config: DISCORD_CONFIG },
+    );
+    const result = await registry.execute(
+      TERMINAL_TOOL_ID,
+      { command: edit },
+      { avatarId: 'echo' },
+    );
+    expect(String(result.data)).toContain('Waiting for Kevin to approve on the screen');
+    const [approval] = broker.list();
+    expect(approval).toMatchObject({ cardOnly: true, requestedBy: 'avatar:echo' });
+    expect(approval.summary).toBe(`run in terminal: ${edit}`);
+    expect(await broker.approve(approval.id, 'voice')).toBeNull();
+    expect(await broker.approve(approval.id, 'card')).toMatchObject({
+      decision: 'approved',
+      ok: true,
+    });
+    expect(client.answerAsk).toHaveBeenCalledWith('aiembodied', 'c7d2e1f0a9b8', 'allow');
+    expect(client.shell).toHaveBeenLastCalledWith('aiembodied', 'echo', edit);
+  });
+
+  it('holds a Discord delete on the card and answers the ask deny when declined', async () => {
+    const delet = 'discord delete --channel 123456789012345678 --message 234567890123456789';
+    const held =
+      'discord: needs Kevin (ask d1e2f3a4b5c6)\nrequires approval: x (ask d1e2f3a4b5c6)\n';
+    const { registry, broker, client } = setup([{ text: held, isError: true }], {
+      config: DISCORD_CONFIG,
+    });
+    await registry.execute(TERMINAL_TOOL_ID, { command: delet }, { avatarId: 'echo' });
+    const [approval] = broker.list();
+    expect(approval.summary).toBe(`run in terminal: ${delet}`);
+    broker.decline(approval.id);
+    expect(client.answerAsk).toHaveBeenCalledWith('aiembodied', 'd1e2f3a4b5c6', 'deny');
   });
 
   it('asks once for the same held line', async () => {
@@ -346,6 +406,28 @@ describe('the terminal tool', () => {
       expect(await lineOf('echo', 'ls /mailbox')).not.toHaveProperty('systems');
       expect(await lineOf('echo', 'echo gwsx')).not.toHaveProperty('systems');
       expect(await lineOf('bob', 'gws gmail triage')).not.toHaveProperty('systems');
+    });
+
+    it('names a Discord system for discord as a word or a path under its mount path', async () => {
+      const lineOf = async (avatarId: string, command: string) => {
+        const { registry, logger } = setup([{ text: 'ok\n', isError: false }], {
+          config: DISCORD_CONFIG,
+        });
+        await registry.execute(TERMINAL_TOOL_ID, { command }, { avatarId });
+        return logger.info.mock.calls[0][1] as Record<string, unknown>;
+      };
+      for (const command of [
+        'discord read --channel 1',
+        'echo x | discord send --channel 1 --text hi',
+        'sh -c "discord members --guild 2"',
+        'ls /discord',
+        'cat /discord/guild__1/channels',
+      ]) {
+        expect((await lineOf('echo', command)).systems, command).toEqual(['discord']);
+      }
+      expect(await lineOf('echo', 'ls /discordant')).not.toHaveProperty('systems');
+      expect(await lineOf('echo', 'echo discordant')).not.toHaveProperty('systems');
+      expect(await lineOf('bob', 'discord read --channel 1')).not.toHaveProperty('systems');
     });
 
     it('leaves the field out when the line touched no system', async () => {

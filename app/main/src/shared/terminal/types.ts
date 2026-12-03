@@ -14,7 +14,7 @@ export const TERMINAL_PRESETS = ['look', 'helper', 'trusted'] as const;
 export type TerminalPreset = (typeof TERMINAL_PRESETS)[number];
 
 /** The kinds of outside system a character can be given; each is reached through the 1Password vault. */
-export const TERMINAL_SYSTEM_KINDS = ['github', 'gdrive', 'gmail'] as const;
+export const TERMINAL_SYSTEM_KINDS = ['github', 'gdrive', 'gmail', 'discord'] as const;
 
 /** A GitHub repository shown read-only at `mountPath`, and what `gh` may be pointed at. */
 export interface TerminalRepo {
@@ -72,8 +72,25 @@ export interface TerminalGmailSystem {
   mountPath: string;
 }
 
+/**
+ * A Discord bot's view of the servers it was invited to, shown read-only at `mountPath` and used
+ * through `discord`. The field `field` of the 1Password item titled `item` is the bot token.
+ */
+export interface TerminalDiscordSystem {
+  /** Lowercase letters, digits and hyphens; unique. */
+  name: string;
+  kind: 'discord';
+  /** The 1Password item's title. */
+  item: string;
+  /** The item's field label that holds the bot token; `credential` on an API Credential item. */
+  field: string;
+  /** Absolute posix path the avatar sees, such as /discord. */
+  mountPath: string;
+}
+
 /** An outside system a character can use. */
-export type TerminalSystem = TerminalGithubSystem | TerminalGdriveSystem | TerminalGmailSystem;
+export type TerminalSystem =
+  TerminalGithubSystem | TerminalGdriveSystem | TerminalGmailSystem | TerminalDiscordSystem;
 
 export interface TerminalCharacter {
   avatarId: string;

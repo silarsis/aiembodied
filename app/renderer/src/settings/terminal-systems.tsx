@@ -1,11 +1,12 @@
 /**
  * The Systems section of the Terminal page: the 1Password vault the credentials live in, and the
- * outside systems (GitHub, Google Drive, Gmail) characters can be given. The page only ever names an item and a
+ * outside systems (GitHub, Google Drive, Gmail, Discord) characters can be given. The page only ever names an item and a
  * field; the credential itself is read by the terminal service and never shown here.
  */
 import { useState } from 'react';
 import type { TerminalConfig } from '../../../main/src/shared/terminal/bridge-types.js';
 import type {
+  TerminalDiscordSystem,
   TerminalGdriveSystem,
   TerminalGithubSystem,
   TerminalGmailSystem,
@@ -312,6 +313,77 @@ function GoogleCard({
   );
 }
 
+/** The card of a Discord system: the bot token's item and field, and where the servers show up. */
+function DiscordCard({
+  system,
+  taken,
+  disabled,
+  onChange,
+  onRemove,
+}: {
+  system: TerminalDiscordSystem;
+  /** The mount paths other than this system's own. */
+  taken: string[];
+  disabled: boolean;
+  onChange(next: TerminalSystem): void;
+  onRemove(): void;
+}) {
+  const [item, setItem] = useState(system.item);
+  const [field, setField] = useState(system.field);
+  const [mountPath, setMountPath] = useState(system.mountPath);
+  const mount = mountPath.trim();
+  const problem = !mount.startsWith('/')
+    ? 'The mount path starts with /'
+    : taken.includes(mount)
+      ? `${mount} is already used by a place or repository`
+      : undefined;
+  const commit = () => {
+    const next = { ...system, item: item.trim(), field: field.trim(), mountPath: mount };
+    if (problem || !next.item || !next.field) return;
+    if (
+      next.item !== system.item ||
+      next.field !== system.field ||
+      next.mountPath !== system.mountPath
+    )
+      onChange(next);
+  };
+  return (
+    <div className="modelsDialog__add" role="group" aria-label={`System ${system.name}`}>
+      <div className="modelsDialog__fields">
+        <ItemField
+          system={system}
+          disabled={disabled}
+          value={item}
+          onChange={setItem}
+          onBlur={commit}
+        />
+        <label htmlFor={`system-field-${system.name}`}>Field</label>
+        <input
+          id={`system-field-${system.name}`}
+          value={field}
+          disabled={disabled}
+          onChange={(event) => setField(event.target.value)}
+          onBlur={commit}
+        />
+        <label htmlFor={`system-mount-${system.name}`}>Mount path</label>
+        <input
+          id={`system-mount-${system.name}`}
+          value={mountPath}
+          disabled={disabled}
+          onChange={(event) => setMountPath(event.target.value)}
+          onBlur={commit}
+        />
+      </div>
+      {problem ? (
+        <p className="kiosk__error" role="alert">
+          {problem}
+        </p>
+      ) : null}
+      <RemoveButton name={system.name} disabled={disabled} onRemove={onRemove} />
+    </div>
+  );
+}
+
 export function TerminalSystems({
   config,
   vaultToken,
@@ -378,6 +450,13 @@ export function TerminalSystems({
             taken={takenMountPaths(config)}
             {...props}
           />
+        ) : system.kind === 'discord' ? (
+          <DiscordCard
+            key={`${system.name}:${system.item}:${system.field}:${system.mountPath}`}
+            system={system}
+            taken={takenMountPaths(config).filter((one) => one !== system.mountPath)}
+            {...props}
+          />
         ) : (
           <GoogleCard
             key={`${system.name}:${system.item}:${system.mountPath}:${system.kind === 'gdrive' ? (system.folderId ?? '') : ''}`}
@@ -439,6 +518,24 @@ export function TerminalSystems({
           }
         >
           Add Gmail
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() =>
+            saveSystems([
+              ...config.systems,
+              {
+                name: uniqueName('discord', systemNames),
+                kind: 'discord',
+                item: 'Pippina Discord Token',
+                field: 'credential',
+                mountPath: '/discord',
+              },
+            ])
+          }
+        >
+          Add Discord
         </button>
       </div>
     </div>

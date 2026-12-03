@@ -16,8 +16,8 @@ import { profileFor, WORKSPACE_ID } from './workspace.js';
 const TERMINAL_TOOL_ID = 'terminal:terminal';
 const MAX_RESULT_CHARS = 16_000;
 const MAX_DESCRIBED_CHARS = 80;
-/** An approval card for a `gws` line shows nearly all of it: Kevin reads the recipient, subject and body he approves. */
-const MAX_DESCRIBED_GWS_CHARS = 2000;
+/** An approval card for a `gws` or `discord` line shows nearly all of it: Kevin reads the recipient, subject, body or new text he approves. */
+const MAX_DESCRIBED_LONG_CHARS = 2000;
 const MAX_LOGGED_COMMAND_CHARS = 200;
 const MAX_LOGGED_OUTPUT_CHARS = 2000;
 /** How Mirage words an ask in the output of a held line. */
@@ -92,6 +92,7 @@ const wordPattern = (word: string): RegExp =>
   new RegExp(`(?:^|[\\s;&|(\`'"])${word}(?=$|[\\s;&|)\`'"])`);
 const GH_WORD = wordPattern('gh');
 const GWS_WORD = wordPattern('gws');
+const DISCORD_WORD = wordPattern('discord');
 
 /** Whether the line names the path `mountPath` itself or something under it. */
 function mentionsPath(command: string, mountPath: string): boolean {
@@ -101,18 +102,21 @@ function mentionsPath(command: string, mountPath: string): boolean {
 
 /**
  * The systems of the character's grants that a line touches: `gh` runs on the first GitHub
- * system's token, `gws` on the first Gmail system's, and a path under a repo's, a Drive's or a
- * mailbox's mount path reads that system. Decided from the text, because Mirage hands back no
+ * system's token, `gws` on the first Gmail system's, `discord` on the first Discord system's, and
+ * a path under a repo's, a Drive's, a mailbox's or a Discord's mount path reads that system. Decided from the text, because Mirage hands back no
  * parse of the line.
  */
 function systemsTouched(command: string, systems: TerminalSystem[]): string[] {
   const usesGh = GH_WORD.test(command);
   const usesGws = GWS_WORD.test(command);
+  const usesDiscord = DISCORD_WORD.test(command);
   return systems
     .filter((system) =>
       system.kind === 'github'
         ? usesGh || system.repos.some((repo) => mentionsPath(command, repo.mountPath))
-        : (system.kind === 'gmail' && usesGws) || mentionsPath(command, system.mountPath),
+        : (system.kind === 'gmail' && usesGws) ||
+          (system.kind === 'discord' && usesDiscord) ||
+          mentionsPath(command, system.mountPath),
     )
     .map((system) => system.name);
 }
@@ -178,11 +182,11 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
   /**
    * Credential shapes the terminal's tools could print: GitHub tokens (Mirage's `gh auth status`
    * masks only the tail of a fine-grained one, leaving its id), 1Password service account tokens and
-   * Google OAuth tokens. Hidden before output reaches the model or the log, as a backstop to the
+   * Google OAuth tokens and Discord bot tokens. Hidden before output reaches the model or the log, as a backstop to the
    * pointer-only config.
    */
   const CREDENTIAL_PATTERN =
-    /\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]*\**|\bops_[A-Za-z0-9_-]+|\bya29\.[\w.-]+|\b1\/\/[\w-]{20,}/g;
+    /\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]*\**|\bops_[A-Za-z0-9_-]+|\bya29\.[\w.-]+|\b1\/\/[\w-]{20,}|\b[MNO][\w-]{23,25}\.[\w-]{6}\.[\w-]{27,38}/g;
   const HIDDEN_CREDENTIAL = '[credential hidden]';
 
   function hideCredentials(text: string): string {
@@ -321,9 +325,9 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
     toolName: 'terminal',
     description:
       'A virtual bash shell with your own files. Your home folder, /shared and some of the repository are under /; run `ls /` to see them. ' +
-      'python3 runs scripts. There is no network, except GitHub through `gh`, your repositories under /repos, Google Drive under /drive and the mailbox under /mail (read it with `gws gmail`) if you have them. ' +
+      'python3 runs scripts. There is no network, except GitHub through `gh`, your repositories under /repos, Google Drive under /drive, the mailbox under /mail (read it with `gws gmail`) and Discord under /discord (use `discord`) if you have them. ' +
       'With `gh --repo`, give owner/repo, such as silarsis/aiembodied. ' +
-      'Deleting files, pushing, changing GitHub or sending email asks Kevin first, and he approves on the screen.',
+      'Deleting files, pushing, changing GitHub, sending email or editing or deleting a Discord message asks Kevin first, and he approves on the screen.',
     inputSchema: {
       type: 'object',
       properties: { command: { type: 'string', description: 'The shell line to run.' } },
@@ -334,10 +338,13 @@ export function createTerminalTool(deps: TerminalToolDeps): RegisteredTool {
     spokenNotice: 'Let me check.',
     describeCall: (params) => {
       const command = readString(params, 'command') ?? '';
-      const max = GWS_WORD.test(command) ? MAX_DESCRIBED_GWS_CHARS : MAX_DESCRIBED_CHARS;
+      const max =
+        GWS_WORD.test(command) || DISCORD_WORD.test(command)
+          ? MAX_DESCRIBED_LONG_CHARS
+          : MAX_DESCRIBED_CHARS;
       return `run in terminal: ${command.length > max ? `${command.slice(0, max)}…` : command}`;
     },
-    // Every ask is a delete, a push or a change to GitHub or the mail: only the card may approve it.
+    // Every ask is a delete, a push or a change to GitHub, the mail or Discord: only the card may approve it.
     cardOnly: () => true,
     offeredTo: hasTerminal,
     execute: async (params, context) => {

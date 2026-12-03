@@ -90,3 +90,31 @@ export const GMAIL_CONFIG: TerminalConfig = {
     { avatarId: 'tess', preset: 'trusted', places: ['shared'], systems: ['gmail'] },
   ],
 };
+
+/**
+ * The config behind services/mirage/tests/fixtures/workspace-discord.json: FIXED_CONFIG with one
+ * Discord system. echo (helper), tess (trusted) and ivy (look) have it, bob does not.
+ */
+export const DISCORD_CONFIG: TerminalConfig = {
+  ...FIXED_CONFIG,
+  systems: [
+    {
+      name: 'discord',
+      kind: 'discord',
+      item: 'Pippina Discord Token',
+      field: 'credential',
+      mountPath: '/discord',
+    },
+  ],
+  characters: [
+    {
+      avatarId: 'echo',
+      preset: 'helper',
+      places: ['home-echo', 'shared', 'repo-docs'],
+      systems: ['discord'],
+    },
+    { avatarId: 'bob', preset: 'look', places: ['shared'], systems: [] },
+    { avatarId: 'ivy', preset: 'look', places: ['shared'], systems: ['discord'] },
+    { avatarId: 'tess', preset: 'trusted', places: ['shared'], systems: ['discord'] },
+  ],
+};
