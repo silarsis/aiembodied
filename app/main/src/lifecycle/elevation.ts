@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { win32 } from 'node:path';
 import { app, dialog } from 'electron';
 
 const ELEVATED_TITLE = 'aiembodied must not run as administrator';
@@ -14,8 +15,13 @@ const ELEVATED_LEVEL_SIDS = ['S-1-16-12288', 'S-1-16-16384'];
 /** Runs `whoami /groups` and returns its output; throws when it fails. Replaced in tests. */
 type RunWhoami = () => string;
 
-const runWhoami: RunWhoami = () =>
-  execFileSync('whoami', ['/groups'], { encoding: 'utf8', windowsHide: true });
+// Windows' own whoami by full path: Git Bash puts GNU whoami (which rejects /groups) first on PATH.
+const runWhoami: RunWhoami = () => {
+  const systemRoot = process.env.SystemRoot;
+  if (!systemRoot) throw new Error('SystemRoot is not set; cannot find whoami.exe');
+  const whoami = win32.join(systemRoot, 'System32', 'whoami.exe');
+  return execFileSync(whoami, ['/groups'], { encoding: 'utf8', windowsHide: true });
+};
 
 /** True when this Windows process runs with a High or System integrity level. Always false elsewhere. */
 function isElevated(platform: string = process.platform, run: RunWhoami = runWhoami): boolean {

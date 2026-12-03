@@ -1,7 +1,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { resolve, join, parse } from 'node:path';
+import { resolve, join, parse, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
 import { ensureLocalServices, shouldStartServices } from './local-services.mjs';
@@ -283,8 +283,11 @@ export function isElevated(platform = process.platform, run = runWhoami) {
   return ['S-1-16-12288', 'S-1-16-16384'].some((sid) => groups.includes(sid));
 }
 
+// Windows' own whoami by full path: Git Bash puts GNU whoami (which rejects /groups) first on PATH.
 function runWhoami() {
-  return execFileSync('whoami', ['/groups'], { encoding: 'utf8', windowsHide: true });
+  if (!process.env.SystemRoot) throw new Error('SystemRoot is not set; cannot find whoami.exe');
+  const whoami = win32.join(process.env.SystemRoot, 'System32', 'whoami.exe');
+  return execFileSync(whoami, ['/groups'], { encoding: 'utf8', windowsHide: true });
 }
 
 async function main() {
