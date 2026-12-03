@@ -508,9 +508,25 @@ export class LocalVoiceClient {
 
   /** Output-only system turn while no conversation is running. State stays idle and the mic stays closed. */
   private async announce(avatarId: string = DEFAULT_SPEAKER_ID): Promise<void> {
+    await this.runWithoutConversation(
+      avatarId,
+      'Local voice announcement failed',
+      (bridge, connectionId) => this.respond(bridge, '', connectionId, true, true, avatarId),
+    );
+  }
+
+  /**
+   * One turn while no conversation is running: it has an output and no microphone, so the state
+   * stays idle and listening never starts. False when it could not start.
+   */
+  private async runWithoutConversation(
+    avatarId: string,
+    failureMessage: string,
+    run: (bridge: LocalVoiceBridge, connectionId: number) => Promise<unknown>,
+  ): Promise<boolean> {
     const bridge = this.getBridge();
     if (!bridge || this.disposed || this.busy || this.state.status !== 'idle') {
-      return;
+      return false;
     }
     this.busy = true;
     const connectionId = this.connectionId;
@@ -519,7 +535,7 @@ export class LocalVoiceClient {
       context = this.createAudioContext();
       await context.resume?.();
       if (connectionId !== this.connectionId || this.disposed) {
-        return;
+        return true;
       }
       const output = context.createMediaStreamDestination();
       this.context = context;
@@ -531,10 +547,9 @@ export class LocalVoiceClient {
         // The default output stays unused; the speaker gets its own, announced to the app.
         this.outputFor(avatarId);
       }
-      await this.respond(bridge, '', connectionId, true, true, avatarId);
+      await run(bridge, connectionId);
     } catch (error) {
-      const failure = describe(error);
-      this.log('error', 'Local voice announcement failed', failure);
+      this.log('error', failureMessage, describe(error));
     } finally {
       if (connectionId === this.connectionId) {
         this.unsubscribeEvents?.();
@@ -546,9 +561,10 @@ export class LocalVoiceClient {
         this.busy = false;
         this.setActivity('off');
       }
-      // A connect() during the announcement tore this context down already; otherwise close it here.
+      // A connect() during the turn tore this context down already; otherwise close it here.
       void context?.close().catch(() => undefined);
     }
+    return true;
   }
 
   async destroy(): Promise<void> {
@@ -757,22 +773,45 @@ export class LocalVoiceClient {
     text: string,
     connectionId: number,
   ): Promise<void> {
-    this.callbacks.onUserTranscript?.(text);
-    this.setActivity('thinking', `“${text}”`);
-    await this.respond(bridge, text, connectionId, false);
+    await this.answer(bridge, text, connectionId);
     if (connectionId === this.connectionId) {
       this.listen('Follow-up: no wake word needed');
     }
   }
 
+  private async answer(
+    bridge: LocalVoiceBridge,
+    text: string,
+    connectionId: number,
+  ): Promise<void> {
+    this.callbacks.onUserTranscript?.(text);
+    this.setActivity('thinking', `“${text}”`);
+    await this.respond(bridge, text, connectionId, false);
+  }
+
   /**
    * Typed text instead of speech: the same turn from the transcript on (playback, tags and lip sync are identical).
-   * False when it could not start: not connected, or a turn is already running.
+   * With no conversation running it is answered out loud and the microphone stays closed: typing never starts
+   * listening. False when it could not start: still connecting, or a turn is already running.
    */
   async sendText(text: string): Promise<boolean> {
     const bridge = this.getBridge();
     const clean = text.trim();
-    if (!bridge || !clean || this.state.status !== 'connected' || this.busy) {
+    if (!bridge || !clean || this.busy) {
+      return false;
+    }
+    if (this.state.status === 'idle') {
+      return this.runWithoutConversation(
+        DEFAULT_SPEAKER_ID,
+        'Local voice typed turn failed',
+        async (idleBridge, connectionId) => {
+          this.yieldToKevin();
+          this.timing = { endedAt: this.now(), transcriptAt: null };
+          await this.answer(idleBridge, clean, connectionId);
+        },
+      );
+    }
+    if (this.state.status !== 'connected') {
       return false;
     }
     this.busy = true;

@@ -2985,8 +2985,9 @@ export default function App() {
     [realtimeClient, interruptMovement],
   );
 
-  // Enter opens a one-line prompt (desktop; a satellite always shows its own box). With listening off,
-  // typing turns it on as push-to-talk does, and the line goes once the conversation has connected.
+  // Enter opens a one-line prompt (desktop; a satellite always shows its own box). With listening off the
+  // line is answered without it: only Kevin turns the microphone on. With listening on, the line goes once
+  // the conversation has connected.
   const [typedPromptOpen, setTypedPromptOpen] = useState(false);
   const realtimeStatusRef = useRef(realtimeState.status);
   const connectedWaitersRef = useRef<Array<() => void>>([]);
@@ -3000,8 +3001,7 @@ export default function App() {
   const sendPromptLine = useCallback(
     async (text: string): Promise<boolean> => {
       if (!(realtimeClient instanceof LocalVoiceClient)) return false;
-      if (realtimeStatusRef.current !== 'connected') {
-        setListeningEnabled(true);
+      if (isListeningEnabled && realtimeStatusRef.current !== 'connected') {
         const connected = await new Promise<boolean>((resolve) => {
           const timer = setTimeout(() => {
             connectedWaitersRef.current = connectedWaitersRef.current.filter(
@@ -3020,7 +3020,7 @@ export default function App() {
       console.info('[talk] Typed prompt');
       return sendTypedMessage(text);
     },
-    [realtimeClient, sendTypedMessage, setListeningEnabled],
+    [realtimeClient, sendTypedMessage, isListeningEnabled],
   );
   useTypedPromptKey(!isSatellite && !typedPromptOpen, setTypedPromptOpen);
   useRemoteSay(isSatellite ? undefined : resolveApi()?.talk, sendPromptLine);
