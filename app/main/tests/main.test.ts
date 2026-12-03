@@ -324,7 +324,7 @@ const powerMonitorMock = {
     }
   },
 };
-
+vi.mock('../src/lifecycle/elevation.js', () => ({ exitIfElevated: () => false }));
 vi.mock('electron', () => ({
   app: appEmitter,
   BrowserWindow: BrowserWindowMock,

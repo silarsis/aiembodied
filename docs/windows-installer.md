@@ -6,6 +6,8 @@ A GitHub Actions workflow (`.github/workflows/windows-installer.yml`) builds the
   desktop shortcuts **AI Embodied Assistant** and **AI Embodied Room (satellite)**, and has an uninstaller.
 - `AIEmbodied-<version>-win-x64-portable.exe`: one file that runs without installing.
 
+Run neither as administrator: the app refuses to start elevated.
+
 Neither is code-signed, so Windows SmartScreen warns the first time: **More info > Run anyway**.
 
 ## Getting a build

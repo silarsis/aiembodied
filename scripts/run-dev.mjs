@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve, join, parse } from 'node:path';
@@ -276,7 +276,25 @@ export async function ensureElectronBinary(
   await runImpl(process.execPath, [installer], { env: baseEnv, shell: false });
 }
 
+/** True when this Windows process runs with a High or System integrity level (`whoami /groups` lists it). */
+export function isElevated(platform = process.platform, run = runWhoami) {
+  if (platform !== 'win32') return false;
+  const groups = run();
+  return ['S-1-16-12288', 'S-1-16-16384'].some((sid) => groups.includes(sid));
+}
+
+function runWhoami() {
+  return execFileSync('whoami', ['/groups'], { encoding: 'utf8', windowsHide: true });
+}
+
 async function main() {
+  if (isElevated()) {
+    console.error(
+      'aiembodied must not run as administrator: everything it starts (services, containers) would run ' +
+        "elevated and normal tools could not stop them, and wslc would use a separate set of containers and volumes. Open a normal (not 'Run as administrator') terminal and run pnpm dev:run again.",
+    );
+    process.exit(1);
+  }
   const repoRoot = resolve(process.cwd());
   const envPath = resolve(repoRoot, '.env');
   // Parse environment variables

@@ -40,6 +40,10 @@ Three kinds of process, each with a fixed job:
    use; main itself starts only a few on demand (ComfyUI, the Mirage terminal container, and llama-server swaps for coding or head painting). The
    app keeps working, with less, when one is down.
 
+On Windows neither `pnpm dev:run` nor the app starts when run as administrator (`lifecycle/elevation.ts`,
+`scripts/run-dev.mjs`): everything they launch would be elevated, normal tools could not stop it, and an elevated
+wslc has its own containers and volumes, so memory would split. There is no override; use a normal terminal.
+
 Model servers (llama-server, ComfyUI, STT, vision) are not ours. They are reached through **model routing**
 (`shared/config/model-routing.ts`): each *use* (thinking, speaking, motion, image, idle, decide ...) has an ordered
 list of servers with backups, set in the Models and servers pop-up. Any server can live on another machine.

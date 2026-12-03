@@ -1,3 +1,4 @@
+import { exitIfElevated } from './lifecycle/elevation.js';
 import { createHandleIpc, type OnIpc } from './ipc/handle-ipc.js';
 import { registerConfigIpc } from './config/ipc.js';
 import { registerDiagnosticsIpc } from './diagnostics/ipc.js';
@@ -2104,8 +2105,7 @@ async function startSatelliteMode(settings: SatelliteSettingsStore): Promise<voi
   });
 }
 
-const gotLock = app.requestSingleInstanceLock();
-
+const gotLock = !exitIfElevated() && app.requestSingleInstanceLock();
 if (!gotLock) {
   logger.warn('Another instance of aiembodied is already running. Quitting.');
   app.quit();
