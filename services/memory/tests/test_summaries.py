@@ -70,7 +70,7 @@ def test_extracted_facts_point_at_the_numbered_lines_they_came_from(summary_clie
             "summary": "The user is repainting the shed.",
             "topics": [],
             "facts": [
-                {"text": "The user is painting the shed green.", "sources": [1, 3, 3, 2.5, "x", 99, 0, -1]},
+                {"text": "The user is painting the shed green.", "sources": [1, 2, 3, 3, 2.5, "x", 99, 0, -1]},
                 {"text": "The user has a shed.", "sources": "1"},
             ],
         }

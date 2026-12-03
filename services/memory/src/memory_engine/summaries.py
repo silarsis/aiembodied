@@ -171,7 +171,7 @@ class SessionJob:
     last_at: datetime
     covered_seq: int
     transcript: str
-    # Transcript line number -> the message it was rendered from, so a fact can point at its sources.
+    # Transcript line number -> the user message it was rendered from, so a fact can point at its sources.
     line_messages: dict[int, UUID] = field(default_factory=dict)
     facts: list[tuple[str, str]] = field(default_factory=list)  # (id, text)
     # Which messages the transcript was built from; a summary of anything else is stale.
@@ -213,7 +213,9 @@ def load_session_job(conn: psycopg.Connection, session_id: UUID) -> SessionJob |
         line = render_message(message, agent)
         if line:
             number = len(lines) + 1
-            line_messages[number] = message.id
+            # Only the user's own lines can back a fact about the user.
+            if message.role == "user":
+                line_messages[number] = message.id
             lines.append(f"[{number}] {line}")
     transcript = "\n".join(lines)
     if len(transcript) > MAX_TRANSCRIPT_CHARS:
