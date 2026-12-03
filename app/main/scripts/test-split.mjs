@@ -48,6 +48,7 @@ runTests('tests/logger.test.ts', 'Logger');
 runTests('tests/crash-guard.test.ts', 'Crash Guard');
 runTests('tests/runtime-paths.test.ts', 'Runtime Paths');
 runTests('tests/auto-launch*.test.ts', 'Auto Launch');
+runTests('tests/elevation.test.ts', 'Elevation');
 runTests('tests/app-diagnostics.test.ts', 'App Diagnostics');
 runTests('tests/gpu-memory.test.ts', 'GPU Memory');
 runTests('tests/diagnostics*.test.ts', 'Diagnostics');
