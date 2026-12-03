@@ -7,6 +7,7 @@
 import os from 'node:os';
 import type { RunnerEvent } from '../shared/coding/runner-client-types.js';
 import type { LocalVoiceToolRecord } from '../local-voice/local-voice-service.js';
+import { stripAvatarTags } from '../local-voice/avatar-tags.js';
 import type { ApprovalOutcome } from '../tools/approvals.js';
 import type { PendingApproval } from '../shared/tools/approvals-types.js';
 import type {
@@ -156,7 +157,10 @@ export class SwitchboardMirror {
     outcome: { text: string; cancelled?: boolean; error?: string },
   ): void {
     const state: TxnState = outcome.cancelled ? 'cancelled' : outcome.error ? 'failed' : 'done';
-    const payload: Record<string, unknown> = { text: clip(outcome.text, TEXT_LIMIT) };
+    // Watchers read what the avatar said; control tags drive the body and are not words.
+    const payload: Record<string, unknown> = {
+      text: clip(stripAvatarTags(outcome.text), TEXT_LIMIT),
+    };
     if (outcome.error) payload.error = clip(outcome.error, 500);
     this.send({
       type: 'avatar.utterance',

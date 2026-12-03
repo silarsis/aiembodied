@@ -36,7 +36,10 @@ describe('useRemoteSay', () => {
     renderHook(() => useRemoteSay(talk, vi.fn().mockResolvedValue(false)));
     say('hello');
     await waitFor(() => expect(warn).toHaveBeenCalled());
-    expect(warn.mock.calls[0]?.[1]).toMatchObject({ text: 'hello', eventId: 'e1' });
+    expect(JSON.parse(String(warn.mock.calls[0]?.[1]))).toMatchObject({
+      text: 'hello',
+      eventId: 'e1',
+    });
     warn.mockRestore();
   });
 

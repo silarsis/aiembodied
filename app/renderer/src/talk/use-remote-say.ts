@@ -12,13 +12,18 @@ export function useRemoteSay(
   useEffect(() => {
     if (!talk) return undefined;
     return talk.onSay(({ text, from, eventId }) => {
-      console.info('[talk] Remote say', { from, eventId });
+      // The main log gets only the console message's text, so details go in as JSON, not as an object.
+      console.info('[talk] Remote say', JSON.stringify({ from, eventId }));
       send(text).then(
         (started) => {
-          if (!started) console.warn('[talk] Remote say was not sent', { text, from, eventId });
+          if (!started)
+            console.warn('[talk] Remote say was not sent', JSON.stringify({ text, from, eventId }));
         },
         (error: unknown) =>
-          console.warn('[talk] Remote say failed', { text, from, eventId, error: String(error) }),
+          console.warn(
+            '[talk] Remote say failed',
+            JSON.stringify({ text, from, eventId, error: String(error) }),
+          ),
       );
     });
   }, [talk, send]);
