@@ -56,6 +56,12 @@ describe('SwitchboardMirror', () => {
     expect(events[3].txn?.state).toBe('failed');
   });
 
+  it('leaves avatar control tags out of the reply text', () => {
+    const { events, mirror } = setup();
+    mirror.turnFinished('r1', { text: '{pose:relaxed-neutral} I feel good , thanks. {wait}' });
+    expect(events[0]?.payload).toMatchObject({ text: 'I feel good, thanks.' });
+  });
+
   it('mirrors a system turn as avatar.note from the app', () => {
     const { events, mirror } = setup();
     mirror.turnStarted('r1', { text: 'updates', system: true });
