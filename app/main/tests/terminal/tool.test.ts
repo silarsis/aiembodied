@@ -5,7 +5,13 @@ import type { TerminalConfig } from '../../src/shared/terminal/types.js';
 import type { TerminalClient } from '../../src/terminal/terminal-service.js';
 import { createTerminalTool } from '../../src/terminal/tool.js';
 import { normalizeRecord } from '../../src/diagnostics/diagnostic-record.js';
-import { FIXED_CONFIG, GDRIVE_CONFIG, GITHUB_CONFIG, GMAIL_CONFIG } from './fixed-config.js';
+import {
+  DISCORD_CONFIG,
+  FIXED_CONFIG,
+  GDRIVE_CONFIG,
+  GITHUB_CONFIG,
+  GMAIL_CONFIG,
+} from './fixed-config.js';
 
 const TERMINAL_TOOL_ID = 'terminal:terminal';
 const ASK =
@@ -128,10 +134,17 @@ describe('the terminal tool', () => {
   });
 
   it('hides credentials in output before the model or the log sees them', async () => {
+    // Joined here so a secret scanner doesn't take the made-up token for a real one.
+    const discordToken = [
+      'MTAwMDAwMDAwMDAwMDAwMDAwMA',
+      'GaBcDe',
+      'abcdefghijklmnopqrstuvwxyz0123456789AB',
+    ].join('.');
     const status =
       'github.com\n  ✓ Logged in to github.com account pippina-bot (Mirage configuration)\n' +
       '  - Token: github_pat_11ABCDEFG0123456789abc_**********\n' +
-      'ghp_abcdefABCDEF0123456789abcdefABCDEF0123 ops_eyJhbGciOi-x_y ya29.a0Abc-def_1 1//0gAbcdefghijklmnopqrstuvwxyz\n';
+      'ghp_abcdefABCDEF0123456789abcdefABCDEF0123 ops_eyJhbGciOi-x_y ya29.a0Abc-def_1 1//0gAbcdefghijklmnopqrstuvwxyz\n' +
+      `${discordToken}\n`;
     const { registry, logger } = setup([{ text: status, isError: false }]);
     const result = await registry.execute(
       TERMINAL_TOOL_ID,
@@ -139,7 +152,14 @@ describe('the terminal tool', () => {
       { avatarId: 'echo' },
     );
     const logged = JSON.stringify(logger.info.mock.calls);
-    for (const secret of ['github_pat_11ABC', 'ghp_abc', 'ops_eyJ', 'ya29.a0', '1//0gAbc']) {
+    for (const secret of [
+      'github_pat_11ABC',
+      'ghp_abc',
+      'ops_eyJ',
+      'ya29.a0',
+      '1//0gAbc',
+      'MTAwMDAwMDAwMDAwMDAwMDAwMA',
+    ]) {
       expect(JSON.stringify(result)).not.toContain(secret);
       expect(logged).not.toContain(secret);
     }
@@ -346,6 +366,27 @@ describe('the terminal tool', () => {
       expect(await lineOf('echo', 'ls /mailbox')).not.toHaveProperty('systems');
       expect(await lineOf('echo', 'echo gwsx')).not.toHaveProperty('systems');
       expect(await lineOf('bob', 'gws gmail triage')).not.toHaveProperty('systems');
+    });
+
+    it('names a Discord system for discord as a word or a path under its mount path', async () => {
+      const lineOf = async (avatarId: string, command: string) => {
+        const { registry, logger } = setup([{ text: 'ok\n', isError: false }], {
+          config: DISCORD_CONFIG,
+        });
+        await registry.execute(TERMINAL_TOOL_ID, { command }, { avatarId });
+        return logger.info.mock.calls[0][1] as Record<string, unknown>;
+      };
+      for (const command of [
+        'discord read --channel 1',
+        'sh -c "discord send --channel 1 --text hi"',
+        'ls /discord/Menagerie__1',
+        'cat /discord',
+      ]) {
+        expect((await lineOf('echo', command)).systems, command).toEqual(['discord']);
+      }
+      expect(await lineOf('echo', 'ls /discordant')).not.toHaveProperty('systems');
+      expect(await lineOf('echo', 'echo discords')).not.toHaveProperty('systems');
+      expect(await lineOf('bob', 'discord read --channel 1')).not.toHaveProperty('systems');
     });
 
     it('leaves the field out when the line touched no system', async () => {

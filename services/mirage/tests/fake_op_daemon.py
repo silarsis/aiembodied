@@ -24,6 +24,7 @@ FAKE_DRIVE_REFRESH_TOKEN = "1//0gFAKErefreshtoken0123456789-FAKE"
 FAKE_GMAIL_CLIENT_ID = "9876543210-FAKEmailclientid.apps.googleusercontent.com"
 FAKE_GMAIL_CLIENT_SECRET = "GOCSPX-FAKEmailsecret9876543210"
 FAKE_GMAIL_REFRESH_TOKEN = "1//0gFAKEmailrefreshtoken9876543210-FAKE"
+FAKE_DISCORD_TOKEN = "MTQFAKEbotid0123456789.GFAKE0.FAKEdiscordbottoken0123456789abcdef"
 VAULT = "bot"
 ITEMS = {
     "GitHub": {"credential": FAKE_GITHUB_TOKEN},
@@ -37,6 +38,7 @@ ITEMS = {
         "client_secret": FAKE_GMAIL_CLIENT_SECRET,
         "refresh_token": FAKE_GMAIL_REFRESH_TOKEN,
     },
+    "Pippina Discord Token": {"credential": FAKE_DISCORD_TOKEN},
 }
 
 

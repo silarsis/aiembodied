@@ -1,11 +1,12 @@
 /**
  * The Systems section of the Terminal page: the 1Password vault the credentials live in, and the
- * outside systems (GitHub, Google Drive, Gmail) characters can be given. The page only ever names an item and a
+ * outside systems (GitHub, Google Drive, Gmail, Discord) characters can be given. The page only ever names an item and a
  * field; the credential itself is read by the terminal service and never shown here.
  */
 import { useState } from 'react';
 import type { TerminalConfig } from '../../../main/src/shared/terminal/bridge-types.js';
 import type {
+  TerminalDiscordSystem,
   TerminalGdriveSystem,
   TerminalGithubSystem,
   TerminalGmailSystem,
@@ -224,15 +225,15 @@ function GithubCard({
   );
 }
 
-/** The card of a Google system: a Drive also has an optional folder to use as its root. */
-function GoogleCard({
+/** The card of a system shown at one mount path: a Drive also has an optional folder to use as its root. */
+function MountCard({
   system,
   taken,
   disabled,
   onChange,
   onRemove,
 }: {
-  system: TerminalGdriveSystem | TerminalGmailSystem;
+  system: TerminalGdriveSystem | TerminalGmailSystem | TerminalDiscordSystem;
   /** The mount paths other than this system's own. */
   taken: string[];
   disabled: boolean;
@@ -268,7 +269,7 @@ function GoogleCard({
             mountPath: mount,
             ...(folder ? { folderId: folder } : {}),
           }
-        : { name: system.name, kind: 'gmail', item: item.trim(), mountPath: mount },
+        : { name: system.name, kind: system.kind, item: item.trim(), mountPath: mount },
     );
   };
   return (
@@ -379,7 +380,7 @@ export function TerminalSystems({
             {...props}
           />
         ) : (
-          <GoogleCard
+          <MountCard
             key={`${system.name}:${system.item}:${system.mountPath}:${system.kind === 'gdrive' ? (system.folderId ?? '') : ''}`}
             system={system}
             taken={takenMountPaths(config).filter((one) => one !== system.mountPath)}
@@ -439,6 +440,23 @@ export function TerminalSystems({
           }
         >
           Add Gmail
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() =>
+            saveSystems([
+              ...config.systems,
+              {
+                name: uniqueName('discord', systemNames),
+                kind: 'discord',
+                item: 'Pippina Discord Token',
+                mountPath: '/discord',
+              },
+            ])
+          }
+        >
+          Add Discord
         </button>
       </div>
     </div>

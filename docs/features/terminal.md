@@ -1,11 +1,11 @@
 # Terminal
 
-Status: In Progress (phase 3: GitHub, a read-only Google Drive and the agent's Gmail mailbox, all through a 1Password vault).
+Status: In Progress (phase 3: GitHub, a read-only Google Drive, the agent's Gmail mailbox and a Discord bot, all through a 1Password vault).
 
 An avatar can use a virtual terminal: a bash shell where it reads and writes its own files, reads parts of this
-repository, runs small Python scripts and, for characters Kevin allows, uses GitHub, Google Drive or the agent's Gmail. It is [Mirage](https://github.com/strukto-ai/mirage) (`mirage-ai`, a virtual
+repository, runs small Python scripts and, for characters Kevin allows, uses GitHub, Google Drive, the agent's Gmail or Discord. It is [Mirage](https://github.com/strukto-ai/mirage) (`mirage-ai`, a virtual
 bash for agents), which runs in a container on bija and serves HTTP on `127.0.0.1:8765`. There are no real host
-programs: every command is Mirage's own. There is no network except GitHub, Google Drive and Gmail for characters given those systems (see Systems).
+programs: every command is Mirage's own. There is no network except GitHub, Google Drive, Gmail and Discord for characters given those systems (see Systems).
 
 ## How it fits
 
@@ -170,7 +170,7 @@ of the app.
 
 ## Systems and the vault
 
-A system is an outside service a character can use: `github`, `gdrive` or `gmail` (see Google Drive and Gmail below). Its credential lives in a 1Password
+A system is an outside service a character can use: `github`, `gdrive`, `gmail` or `discord` (see Google Drive, Gmail and Discord below). Its credential lives in a 1Password
 vault (`terminal.vault`, default `bot`: Kevin's vault of credentials set up for agent use) as the field `field` (default `credential`) of the item `item`. Only the items named in the terminal config are ever fetched. Access
 is a per-character toggle, like places (`TerminalCharacter.systems`).
 
@@ -286,6 +286,44 @@ The mount path may not clash with a place, a repository or another system.
   reaching the stub, that `gws gmail send` and the other changing leaves are held (helper, trusted) or denied (look)
   and never reach the stub, that approving one email does not approve another, that the other `gws` services are
   denied, and that a character without the system sees neither `/mail` nor `gws`.
+
+### Discord
+
+A `discord` system is `{ name, kind: 'discord', item, mountPath }`: a Discord bot, such as pippina-bot, whose servers
+show read-only at `mountPath` (default `/discord`) and which reads and posts through the `discord` command. The mount
+path may not clash with a place, a repository or another system. The bot is the agent's own identity on Discord, not
+Kevin's: Mirage 0.1.0 speaks only bot tokens, and a personal account's token would break Discord's terms.
+
+- **Credentials.** The 1Password item `item` (default "Pippina Discord Token", an API Credential) holds the bot token
+  in its `credential` field. The mount is `{ vfs: 'discord', mode: 'read', config: { token } }` and `clis.discord`
+  (`machine: in_process`) takes the same pointer `{ from: 'op', ref: 'op://<vault>/<item>', key: 'credential' }`.
+  `discord` is installed only while some character has a Discord system; with two, the first one's item drives it.
+  The vault also holds Donut, Puck, Kothar, Panacea and Thoth bot tokens, for other characters later.
+- **What an avatar sees.** `<server>__<id>/channels/<channel>__<id>/<yyyy-mm-dd>/chat.jsonl` (one message per line)
+  and `files/` for that day's attachments, plus `<server>__<id>/members/`. A channel lists the 30 days up to its newest
+  message. `discord read --channel <id>`, `search --guild <id> --query`, `server-info`, `members`, `reactions` and
+  `list-pins` read; `send`, `react`, `edit`, `thread-create`, `poll`, `pin-message`, `unpin-message` and `delete` change
+  things. The bot sees only the servers it was invited to, and the channels its role can read.
+- **Network.** `discord.com` (the REST API) and `cdn.discordapp.com` and `media.discordapp.net` (attachments), unioned
+  with the other systems' hosts like all the others. A character without the system has the path hidden and `discord`
+  denied.
+- **Posting runs, deleting asks.** Kevin asked for the bot to read and write: in `helper` and `trusted` every
+  `discord` leaf runs except `delete`, which is `ask` ("Deleting a Discord message needs Kevin's OK") on the card. A
+  `look` character only reads: the read leaves are allowed and every other one is `deny`. Unlike email, a post needs
+  no card, because the bot posts as itself into Kevin's own servers.
+- **No writes to the mount.** It is `mode: 'read'`; posting goes through `discord send`.
+- **Logging.** `systems` on a log record names the Discord system when the line has `discord` as a word or a path
+  under its mount. Output is scrubbed of the Discord bot token shape (base64 id, six characters, HMAC) like the
+  other credential shapes.
+- **Setting up.** Invite the bot to a server from the Discord developer portal (OAuth2 URL generator, scope `bot`,
+  with Read Message History, View Channels and Send Messages; members also need the Server Members intent). Then Add
+  Discord on the Terminal page and tick it on a character.
+- **Tests.** `services/mirage/tests/test_discord.py` runs `workspace-discord.json` against a real daemon, with the fake
+  1Password and a Discord stub reached through the `base_url` of the mount and of `discord`. It lists a server and reads
+  a channel day through the mount and with `discord read`, checks the stub got the fake token as `Bot <token>` and that
+  it reaches no output or MIRAGE_HOME file, that writes under the mount fail, that helper and trusted post and react
+  without asking but a delete is held, that a look character can change nothing, and that a character without the
+  system sees neither `/discord` nor `discord`.
 
 ### Sessions after a rebuild
 

@@ -23,8 +23,7 @@ const GITHUB_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
 const GITHUB_REF_PATTERN = /^[A-Za-z0-9._/-]+$/;
 /** What Drive allows in a folder id. */
 const DRIVE_FOLDER_PATTERN = /^[A-Za-z0-9_-]+$/;
-const DEFAULT_DRIVE_MOUNT = '/drive';
-const DEFAULT_MAIL_MOUNT = '/mail';
+const DEFAULT_MOUNTS = { gdrive: '/drive', gmail: '/mail', discord: '/discord' } as const;
 /** The terminal's own scratch memory. */
 const RESERVED_MOUNT_PATHS = new Set(['/', '/scratch']);
 
@@ -86,10 +85,9 @@ function sanitizeSystem(
     const field = text(item.field) ?? DEFAULT_FIELD;
     return { name, kind, item: title, field, repos: sanitizeRepos(item.repos, mountPaths) };
   }
-  const mountPath =
-    text(item.mountPath) ?? (kind === 'gmail' ? DEFAULT_MAIL_MOUNT : DEFAULT_DRIVE_MOUNT);
+  const mountPath = text(item.mountPath) ?? DEFAULT_MOUNTS[kind];
   if (!isMountPath(mountPath) || mountPaths.has(mountPath)) return undefined;
-  if (kind === 'gmail') {
+  if (kind === 'gmail' || kind === 'discord') {
     mountPaths.add(mountPath);
     return { name, kind, item: title, mountPath };
   }

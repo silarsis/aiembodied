@@ -217,6 +217,32 @@ describe('sanitizeTerminalConfig', () => {
       });
     });
 
+    describe('Discord', () => {
+      const bot = { name: 'discord', kind: 'discord', item: 'Pippina Discord Token' };
+
+      it('defaults the mount path and keeps no folder id, repos or field', () => {
+        const result = sanitize({
+          systems: [bot, { ...bot, name: 'second', mountPath: '/chat', folderId: 'x', field: 'y' }],
+        });
+        expect(result?.systems).toEqual([
+          { ...bot, mountPath: '/discord' },
+          { ...bot, name: 'second', mountPath: '/chat' },
+        ]);
+      });
+
+      it('drops a bot whose mount path clashes', () => {
+        const result = sanitize({
+          systems: [
+            { ...bot, name: 'a', mountPath: '/shared' },
+            { ...bot, name: 'b', mountPath: 'discord' },
+            { name: 'gmail', kind: 'gmail', item: 'Mail', mountPath: '/discord' },
+            { ...bot, name: 'c' },
+          ],
+        });
+        expect(result?.systems.map((system) => system.name)).toEqual(['gmail']);
+      });
+    });
+
     it('falls back to the default vault for a name that cannot be in a pointer', () => {
       expect(sanitize({ vault: 'a/b' })?.vault).toBe('bot');
     });

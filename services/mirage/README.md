@@ -58,7 +58,8 @@ docstring for the options. A refresh token of an OAuth app in Testing expires af
 
 `tests/test_gdrive.py` runs `tests/fixtures/workspace-gdrive.json` (GitHub and a read-only Drive) with a
 small HTTP stub for Google, `tests/test_gmail.py` runs `tests/fixtures/workspace-gmail.json` (a read-only mailbox and
-`gws`) the same way, and `tests/test_stale_session.py` checks that a session kept across a daemon restart holds
+`gws`) the same way, `tests/test_discord.py` runs `tests/fixtures/workspace-discord.json` (a Discord bot's servers and
+`discord`) with a Discord stub, and `tests/test_stale_session.py` checks that a session kept across a daemon restart holds
 the old profile rules and that delete and create replaces it. `tests/daemon_support.py` starts the daemons.
 `tests/test_github.py` runs `tests/fixtures/workspace-github.json` through `tests/fake_op_daemon.py`, a
 launcher that replaces the 1Password client with a stub, and checks that no secret reaches an avatar or a file. It

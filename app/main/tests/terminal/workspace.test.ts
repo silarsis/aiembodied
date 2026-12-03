@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildWorkspace } from '../../src/terminal/workspace.js';
-import { FIXED_CONFIG, GDRIVE_CONFIG, GITHUB_CONFIG, GMAIL_CONFIG } from './fixed-config.js';
+import {
+  DISCORD_CONFIG,
+  FIXED_CONFIG,
+  GDRIVE_CONFIG,
+  GITHUB_CONFIG,
+  GMAIL_CONFIG,
+} from './fixed-config.js';
 
 const FIXTURE = new URL(
   '../../../../services/mirage/tests/fixtures/workspace.json',
@@ -13,6 +19,10 @@ const GITHUB_FIXTURE = new URL(
 );
 const GDRIVE_FIXTURE = new URL(
   '../../../../services/mirage/tests/fixtures/workspace-gdrive.json',
+  import.meta.url,
+);
+const DISCORD_FIXTURE = new URL(
+  '../../../../services/mirage/tests/fixtures/workspace-discord.json',
   import.meta.url,
 );
 const GMAIL_FIXTURE = new URL(
@@ -36,6 +46,11 @@ describe('buildWorkspace', () => {
   it('matches the Google Drive fixture that services/mirage runs against a real daemon', () => {
     const fixture: unknown = JSON.parse(readFileSync(GDRIVE_FIXTURE, 'utf8'));
     expect(buildWorkspace(GDRIVE_CONFIG, VAULT)).toEqual(fixture);
+  });
+
+  it('matches the Discord fixture that services/mirage runs against a real daemon', () => {
+    const fixture: unknown = JSON.parse(readFileSync(DISCORD_FIXTURE, 'utf8'));
+    expect(buildWorkspace(DISCORD_CONFIG, VAULT)).toEqual(fixture);
   });
 
   it('matches the Gmail fixture that services/mirage runs against a real daemon', () => {
@@ -542,6 +557,111 @@ describe('buildWorkspace', () => {
         expect(workspace.network).toBe(false);
         for (const profile of Object.values(workspace.profiles)) {
           expect(profile.commands).not.toHaveProperty('gws');
+        }
+      }
+    });
+  });
+
+  describe('with a Discord system', () => {
+    type Profile = {
+      paths: { hide: string[] };
+      network?: unknown;
+      commands: Record<string, unknown>;
+    };
+    const build = (config = DISCORD_CONFIG, options = VAULT) =>
+      buildWorkspace(config, options) as {
+        mounts: Record<string, unknown>;
+        secrets?: unknown;
+        clis?: Record<string, unknown>;
+        network: unknown;
+        profiles: Record<string, Profile>;
+      };
+    const token = { from: 'op', ref: 'op://bot/Pippina Discord Token', key: 'credential' };
+    const discordHosts = ['discord.com', 'cdn.discordapp.com', 'media.discordapp.net'];
+    const discord = (avatar: string) =>
+      build().profiles[`avatar-${avatar}`].commands.discord as Record<string, unknown>;
+
+    it('mounts the servers read-only and installs discord, each with a pointer to the bot token', () => {
+      const workspace = build();
+      expect(workspace.mounts['/discord']).toEqual({
+        vfs: 'discord',
+        mode: 'read',
+        config: { token },
+      });
+      expect(workspace.clis).toEqual({
+        discord: { cli: 'discord', machine: 'in_process', config: { token } },
+      });
+      expect(workspace.secrets).toEqual({ op: { source: '1password' } });
+    });
+
+    it('allows only the Discord hosts, for the workspace and for each character with the bot', () => {
+      const workspace = build();
+      expect(workspace.network).toEqual({ allowed_domains: discordHosts });
+      for (const avatar of ['echo', 'ivy', 'tess']) {
+        expect(workspace.profiles[`avatar-${avatar}`].network).toEqual({
+          allowed_domains: discordHosts,
+        });
+      }
+      expect(workspace.profiles['avatar-bob'].network).toBe(false);
+    });
+
+    it('lets helper and trusted characters post, and asks before deleting a message', () => {
+      for (const avatar of ['echo', 'tess']) {
+        expect(discord(avatar)).toEqual({
+          '*': 'allow',
+          delete: { decision: 'ask', reason: "Deleting a Discord message needs Kevin's OK" },
+        });
+      }
+    });
+
+    it('lets a look character only read', () => {
+      const rules = discord('ivy');
+      expect(rules['*']).toMatchObject({ decision: 'deny' });
+      for (const leaf of ['read', 'reactions', 'list-pins', 'search', 'members', 'server-info']) {
+        expect(rules[leaf]).toBe('allow');
+      }
+      for (const leaf of ['send', 'edit', 'delete', 'react', 'poll', 'thread-create']) {
+        expect(rules).not.toHaveProperty(leaf);
+      }
+    });
+
+    it('denies discord and hides the servers from a character without the bot', () => {
+      const bob = build().profiles['avatar-bob'];
+      expect(bob.commands.discord).toEqual({
+        decision: 'deny',
+        reason: 'This character has no Discord access',
+      });
+      expect(bob.paths.hide).toContain('/discord');
+    });
+
+    it('installs every CLI beside the others when all four kinds are in play', () => {
+      const config = {
+        ...DISCORD_CONFIG,
+        systems: [...GITHUB_CONFIG.systems, ...GMAIL_CONFIG.systems, ...DISCORD_CONFIG.systems],
+        characters: [{ ...DISCORD_CONFIG.characters[0], systems: ['github', 'gmail', 'discord'] }],
+      };
+      const workspace = build(config);
+      expect(Object.keys(workspace.clis ?? {})).toEqual(['gh', 'gws', 'discord']);
+      const commands = workspace.profiles['avatar-echo'].commands;
+      expect(Object.keys(commands)).toEqual(expect.arrayContaining(['gh', 'gws', 'discord']));
+    });
+
+    it('installs no discord and has no discord rule without a bot in play', () => {
+      for (const workspace of [
+        build(DISCORD_CONFIG, NO_VAULT),
+        build({ ...DISCORD_CONFIG, systems: [] }),
+        build({
+          ...DISCORD_CONFIG,
+          characters: DISCORD_CONFIG.characters.map((character) => ({
+            ...character,
+            systems: [],
+          })),
+        }),
+      ]) {
+        expect(workspace.mounts['/discord']).toBeUndefined();
+        expect(workspace.clis).toBeUndefined();
+        for (const profile of Object.values(workspace.profiles)) {
+          expect(profile.commands).not.toHaveProperty('discord');
         }
       }
     });

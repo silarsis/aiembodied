@@ -541,6 +541,68 @@ describe('Terminal page', () => {
       });
     });
 
+    describe('Discord', () => {
+      const bot = {
+        name: 'discord',
+        kind: 'discord' as const,
+        item: 'Pippina Discord Token',
+        mountPath: '/discord',
+      };
+      const withBot: TerminalConfig = { ...initial, systems: [bot] };
+
+      it('adds Discord with a unique name', async () => {
+        const api = terminalBridge();
+        render(<TerminalSettings api={api} />);
+        fireEvent.click(await screen.findByText('Add Discord'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({ ...initial, systems: [bot] }),
+        );
+        fireEvent.click(screen.getByText('Add Discord'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith(
+            expect.objectContaining({ systems: [bot, { ...bot, name: 'discord-2' }] }),
+          ),
+        );
+      });
+
+      it('edits the item and the mount path, and has no folder id', async () => {
+        const api = terminalBridge(withBot);
+        render(<TerminalSettings api={api} />);
+        const item = await screen.findByLabelText('1Password item');
+        expect(screen.queryByLabelText('Folder id (optional)')).toBeNull();
+        fireEvent.change(item, { target: { value: 'Donut Discord Token' } });
+        fireEvent.blur(item);
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({
+            ...withBot,
+            systems: [{ ...bot, item: 'Donut Discord Token' }],
+          }),
+        );
+        const mount = screen.getByLabelText('Mount path');
+        fireEvent.change(mount, { target: { value: '/chat' } });
+        fireEvent.blur(mount);
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({
+            ...withBot,
+            systems: [{ ...bot, item: 'Donut Discord Token', mountPath: '/chat' }],
+          }),
+        );
+      });
+
+      it('lists it on the character and grants it', async () => {
+        const api = terminalBridge(withBot);
+        render(<TerminalSettings api={api} />);
+        fireEvent.click(await screen.findByLabelText('Echo uses discord'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+              characters: [{ ...initial.characters[0], systems: ['discord'] }],
+            }),
+          ),
+        );
+      });
+    });
+
     it('offers no system checkboxes while there are no systems', async () => {
       render(<TerminalSettings api={terminalBridge()} />);
       await screen.findByLabelText('Echo sees shared');

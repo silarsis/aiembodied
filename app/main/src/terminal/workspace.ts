@@ -60,10 +60,16 @@ const GDRIVE_HOSTS = [
 ];
 /** What the gmail mount and `gws gmail` talk to: the token endpoint and the Gmail API (GMAIL_API_BASE). */
 const GMAIL_HOSTS = ['oauth2.googleapis.com', 'gmail.googleapis.com'];
+/**
+ * What the discord mount and `discord` talk to: the REST API (DISCORD_API), and the CDN hosts
+ * an attachment downloads from (mirage/core/discord/files.py).
+ */
+const DISCORD_HOSTS = ['discord.com', 'cdn.discordapp.com', 'media.discordapp.net'];
 const HOSTS: Record<TerminalSystem['kind'], string[]> = {
   github: GITHUB_HOSTS,
   gdrive: GDRIVE_HOSTS,
   gmail: GMAIL_HOSTS,
+  discord: DISCORD_HOSTS,
 };
 /** The Google items' fields, as google_consent.py saves them. */
 const GOOGLE_FIELDS = ['client_id', 'client_secret', 'refresh_token'] as const;
@@ -71,6 +77,14 @@ const GMAIL_ASK = { decision: 'ask', reason: "Email from pippina needs Kevin's O
 const GMAIL_READ_ONLY = { decision: 'deny', reason: 'This character may only read the mail' };
 const NO_GMAIL = { decision: 'deny', reason: 'This character has no mail access' };
 const GWS_ONLY_GMAIL = { decision: 'deny', reason: 'Only Gmail is available through gws' };
+/** The Discord item's field: the bot token on an API Credential item. */
+const DISCORD_FIELD = 'credential';
+const DISCORD_DELETE_ASK = {
+  decision: 'ask',
+  reason: "Deleting a Discord message needs Kevin's OK",
+};
+const DISCORD_READ_ONLY = { decision: 'deny', reason: 'This character may only read Discord' };
+const NO_DISCORD = { decision: 'deny', reason: 'This character has no Discord access' };
 /**
  * The gh commands that only read GitHub (Mirage's own list of leaves without `write`). Mirage's
  * policy tree can't address "writes", so every other leaf, including ones a later Mirage adds,
@@ -140,6 +154,9 @@ const GWS_GMAIL_READS = [
   'users messages list',
 ];
 
+/** The `discord` commands that only read (Mirage's discord handlers without `write`). */
+const DISCORD_READS = ['list-pins', 'members', 'reactions', 'read', 'search', 'server-info'];
+
 interface ReadNode {
   [word: string]: ReadNode | 'allow';
 }
@@ -188,6 +205,16 @@ function gwsRules(write: typeof GMAIL_ASK | typeof GMAIL_READ_ONLY): Record<stri
   return { '*': GWS_ONLY_GMAIL, gmail: { '*': write, ...readNode(GWS_GMAIL_READS) } };
 }
 
+/**
+ * The `discord` rules. The bot is the character's own Discord identity, so Kevin let it post,
+ * react and make threads freely; only deleting a message asks. A `look` character only reads.
+ */
+function discordRules(preset: TerminalPreset): Record<string, unknown> {
+  return preset === 'look'
+    ? { '*': DISCORD_READ_ONLY, ...readNode(DISCORD_READS) }
+    : { '*': 'allow', delete: DISCORD_DELETE_ASK };
+}
+
 /** The commands a `look` character may run: they only read. */
 const READ_ONLY_COMMANDS = [
   'ls',
@@ -210,16 +237,24 @@ const READ_ONLY_COMMANDS = [
   'date',
 ];
 
-/** `gh`'s or `gws`'s rule for a character; undefined while no system needs it (it isn't installed then). */
+/** A CLI's rule for a character; undefined while no system needs it (it isn't installed then). */
 type CliRule = Record<string, unknown> | undefined;
 
-function commandsFor(preset: TerminalPreset, gh: CliRule, gws: CliRule): Record<string, unknown> {
+/** The rules of the installed CLIs, by command name (`gh`, `gws`, `discord`). */
+type CliRules = Record<string, CliRule>;
+
+function installed(clis: CliRules): Record<string, Record<string, unknown>> {
+  return Object.fromEntries(
+    Object.entries(clis).filter((entry): entry is [string, Record<string, unknown>] => !!entry[1]),
+  );
+}
+
+function commandsFor(preset: TerminalPreset, clis: CliRules): Record<string, unknown> {
   if (preset === 'look') {
     return {
       '*': 'deny',
       ...Object.fromEntries(READ_ONLY_COMMANDS.map((name) => [name, 'allow'])),
-      ...(gh ? { gh } : {}),
-      ...(gws ? { gws } : {}),
+      ...installed(clis),
     };
   }
   const commands: Record<string, unknown> = {
@@ -237,9 +272,7 @@ function commandsFor(preset: TerminalPreset, gh: CliRule, gws: CliRule): Record<
     commands.git = { operands: { push: { decision: 'ask', reason: "Pushing needs Kevin's OK" } } };
     commands.gh = { decision: 'ask', reason: "GitHub needs Kevin's OK" };
   }
-  if (gh) commands.gh = gh;
-  if (gws) commands.gws = gws;
-  return commands;
+  return { ...commands, ...installed(clis) };
 }
 
 function readOnlyMounts(
@@ -286,6 +319,7 @@ function profileOf(
   const ownSystems = used.filter((system) => granted.has(system.name));
   const hasGithub = ownSystems.some((system) => system.kind === 'github');
   const hasGmail = ownSystems.some((system) => system.kind === 'gmail');
+  const hasDiscord = ownSystems.some((system) => system.kind === 'discord');
   const hiddenSystemPaths = used
     .filter((system) => !granted.has(system.name))
     .flatMap(mountPathsOf);
@@ -300,6 +334,11 @@ function profileOf(
     : hasGmail
       ? gwsRules(character.preset === 'look' ? GMAIL_READ_ONLY : GMAIL_ASK)
       : NO_GMAIL;
+  const discord: CliRule = !used.some((system) => system.kind === 'discord')
+    ? undefined
+    : hasDiscord
+      ? discordRules(character.preset)
+      : NO_DISCORD;
   return {
     cwd: homeOf(character, places),
     paths: {
@@ -308,7 +347,7 @@ function profileOf(
         ...hiddenSystemPaths,
       ],
     },
-    commands: commandsFor(character.preset, gh, gws),
+    commands: commandsFor(character.preset, { gh, gws, discord }),
     // The command list alone doesn't make `look` read-only: `>` redirection, `sort -o` and
     // `find -delete` write through a writable mount, so the profile weakens the mounts to read.
     ...(character.preset === 'look' ? { mounts: readOnlyMounts(character, places) } : {}),
@@ -366,11 +405,17 @@ export function buildWorkspace(
           ...(system.folderId === undefined ? {} : { folder_id: system.folderId }),
         },
       };
-    } else {
+    } else if (system.kind === 'gmail') {
       mounts[system.mountPath] = {
         vfs: 'gmail',
         mode: 'read',
         config: googlePointers(config.vault, system.item),
+      };
+    } else {
+      mounts[system.mountPath] = {
+        vfs: 'discord',
+        mode: 'read',
+        config: { token: pointerFor(config.vault, system.item, DISCORD_FIELD) },
       };
     }
   }
@@ -384,14 +429,15 @@ export function buildWorkspace(
   const github = used.find((system) => system.kind === 'github');
   const firstRepo = github?.repos[0];
   const gmail = used.find((system) => system.kind === 'gmail');
+  const discord = used.find((system) => system.kind === 'discord');
   const hosts = hostsOf(used);
   return {
     mounts,
     ...(used.length > 0 ? { secrets: { op: { source: '1password' } } } : {}),
-    ...(github || gmail
+    ...(github || gmail || discord
       ? {
           clis: {
-            // One `gh` and one `gws` for now: the first system of each kind drives it.
+            // One `gh`, one `gws` and one `discord` for now: the first system of each kind drives it.
             ...(github
               ? {
                   gh: {
@@ -410,6 +456,15 @@ export function buildWorkspace(
                     cli: 'gws',
                     machine: 'in_process',
                     config: googlePointers(config.vault, gmail.item),
+                  },
+                }
+              : {}),
+            ...(discord
+              ? {
+                  discord: {
+                    cli: 'discord',
+                    machine: 'in_process',
+                    config: { token: pointerFor(config.vault, discord.item, DISCORD_FIELD) },
                   },
                 }
               : {}),
