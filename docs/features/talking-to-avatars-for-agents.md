@@ -49,8 +49,9 @@ reply to everyone prints one line per avatar.
 - It is Kevin's turn in every way: it cancels avatar speech, ends a talk-mode conversation, goes into each
   avatar's history and memory, and can make them move or use tools. Don't send anything you would not want Kevin's
   avatars to remember. Tell the person before a long scripted run.
-- If listening is off, the line turns it on (the microphone too), as typing does, and is sent once the conversation
-  has connected (up to 20 s).
+- If listening is off, it stays off: the line is answered out loud with the microphone closed, as a typed line is.
+  Only Kevin turns listening on. Avatar-to-avatar talk it starts is not played aloud then (it still runs; follow it
+  with `tail`). If listening is on, the line is sent once the conversation has connected (up to 20 s).
 - Conversations between avatars that the line starts run after the turn. `--wait` prints only the replies to the
   line itself; follow the rest with `& $sb -m switchboard tail --type "avatar.*"` or `--type "floor.*"`.
 - Without `--wait`, the event id is your handle: `& $sb -m switchboard tail --since <event id>` shows everything after

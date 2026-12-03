@@ -85,12 +85,63 @@ describe('LocalVoiceClient typed text', () => {
     expect(JSON.stringify(vi.mocked(bridge.respond).mock.calls[0])).toContain('what time is it?');
   });
 
-  it('does nothing when not connected or when the text is empty', async () => {
+  it('does nothing when the text is empty', async () => {
     const { client, bridge } = await setup();
-    expect(await client.sendText('hello')).toBe(false);
+    expect(await client.sendText('   ')).toBe(false);
     await client.connect({ inputStream: {} as MediaStream });
     expect(await client.sendText('   ')).toBe(false);
     expect(bridge.respond).not.toHaveBeenCalled();
+  });
+
+  it('answers typed text out loud with no conversation running, and never opens the microphone', async () => {
+    const bridge = createBridge();
+    const { context } = createFakeContext();
+    const statuses: string[] = [];
+    const phases: string[] = [];
+    const transcripts: string[] = [];
+    const createMicCaptureNode = vi.fn(micNodeOf);
+    const client = new LocalVoiceClient({
+      getBridge: () => bridge,
+      wakePhrase: 'Hey Jarvis',
+      createAudioContext: () => context,
+      createMicCaptureNode,
+      callbacks: {
+        onStateChange: (state) => statuses.push(state.status),
+        onActivity: (activity) => phases.push(activity.phase),
+        onAssistantTranscript: (text) => transcripts.push(text),
+      },
+    });
+
+    expect(await client.sendText('what time is it?')).toBe(true);
+
+    expect(bridge.respond).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(vi.mocked(bridge.respond).mock.calls[0])).toContain('what time is it?');
+    expect(transcripts).toEqual(['It is noon.']);
+    expect(createMicCaptureNode).not.toHaveBeenCalled();
+    expect(vi.mocked(context.createMediaStreamSource)).not.toHaveBeenCalled();
+    expect(statuses).not.toContain('connected');
+    expect(phases).not.toContain('listening');
+    expect(phases.at(-1)).toBe('off');
+    expect(vi.mocked(context.close)).toHaveBeenCalled();
+  });
+
+  it('turns a typed line away while a turn is running with no conversation', async () => {
+    let finish: () => void = () => undefined;
+    const bridge = createBridge({
+      respond: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ text: '', cancelled: false });
+          }),
+      ) as unknown as LocalVoiceBridge['respond'],
+    });
+    const { client } = await setup(bridge);
+    const first = client.sendText('first');
+    await vi.waitFor(() => expect(bridge.respond).toHaveBeenCalledTimes(1));
+    expect(await client.sendText('second')).toBe(false);
+    finish();
+    expect(await first).toBe(true);
+    expect(bridge.respond).toHaveBeenCalledTimes(1);
   });
 
   it('reports how long a typed turn took to start playing, with no transcript step', async () => {

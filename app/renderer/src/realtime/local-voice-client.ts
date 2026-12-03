@@ -22,6 +22,14 @@ import type {
 import type { VoiceActivity, VoicePhase } from './voice-activity.js';
 // &no-inline keeps Vite from turning the tiny worklet into a data: URL; addModule needs a real file.
 import micCaptureWorkletUrl from './mic-capture.worklet.js?url&no-inline';
+import {
+  encodeWav,
+  PROCESSOR_FRAME,
+  trimUtterance,
+  type Utterance,
+  UtteranceSegmenter,
+  voicedMs,
+} from './utterance.js';
 
 /** The avatar that answers when an event or result names none. */
 export const DEFAULT_SPEAKER_ID = 'echo';
@@ -84,11 +92,6 @@ export interface LocalVoiceClientOptions {
 
 type SessionConfig = NonNullable<RealtimeClientOptions['sessionConfig']>;
 
-// The upstream mic stream is already gated to silence by the renderer VAD, so any real signal
-// counts as speech.
-const SPEECH_RMS = 0.004;
-// Mic frames delivered to handleAudio, in samples (the capture worklet batches 128-sample quanta).
-const PROCESSOR_FRAME = 2048;
 const PLAYBACK_TAIL_MS = 300;
 const WAKE_GRACE_MS = 600;
 // Detection lands a little after the wake phrase ends, so the cut starts slightly before it to
@@ -508,9 +511,25 @@ export class LocalVoiceClient {
 
   /** Output-only system turn while no conversation is running. State stays idle and the mic stays closed. */
   private async announce(avatarId: string = DEFAULT_SPEAKER_ID): Promise<void> {
+    await this.runWithoutConversation(
+      avatarId,
+      'Local voice announcement failed',
+      (bridge, connectionId) => this.respond(bridge, '', connectionId, true, true, avatarId),
+    );
+  }
+
+  /**
+   * One turn while no conversation is running: it has an output and no microphone, so the state
+   * stays idle and listening never starts. False when it could not start.
+   */
+  private async runWithoutConversation(
+    avatarId: string,
+    failureMessage: string,
+    run: (bridge: LocalVoiceBridge, connectionId: number) => Promise<unknown>,
+  ): Promise<boolean> {
     const bridge = this.getBridge();
     if (!bridge || this.disposed || this.busy || this.state.status !== 'idle') {
-      return;
+      return false;
     }
     this.busy = true;
     const connectionId = this.connectionId;
@@ -519,7 +538,7 @@ export class LocalVoiceClient {
       context = this.createAudioContext();
       await context.resume?.();
       if (connectionId !== this.connectionId || this.disposed) {
-        return;
+        return true;
       }
       const output = context.createMediaStreamDestination();
       this.context = context;
@@ -531,10 +550,9 @@ export class LocalVoiceClient {
         // The default output stays unused; the speaker gets its own, announced to the app.
         this.outputFor(avatarId);
       }
-      await this.respond(bridge, '', connectionId, true, true, avatarId);
+      await run(bridge, connectionId);
     } catch (error) {
-      const failure = describe(error);
-      this.log('error', 'Local voice announcement failed', failure);
+      this.log('error', failureMessage, describe(error));
     } finally {
       if (connectionId === this.connectionId) {
         this.unsubscribeEvents?.();
@@ -546,9 +564,10 @@ export class LocalVoiceClient {
         this.busy = false;
         this.setActivity('off');
       }
-      // A connect() during the announcement tore this context down already; otherwise close it here.
+      // A connect() during the turn tore this context down already; otherwise close it here.
       void context?.close().catch(() => undefined);
     }
+    return true;
   }
 
   async destroy(): Promise<void> {
@@ -757,22 +776,45 @@ export class LocalVoiceClient {
     text: string,
     connectionId: number,
   ): Promise<void> {
-    this.callbacks.onUserTranscript?.(text);
-    this.setActivity('thinking', `“${text}”`);
-    await this.respond(bridge, text, connectionId, false);
+    await this.answer(bridge, text, connectionId);
     if (connectionId === this.connectionId) {
       this.listen('Follow-up: no wake word needed');
     }
   }
 
+  private async answer(
+    bridge: LocalVoiceBridge,
+    text: string,
+    connectionId: number,
+  ): Promise<void> {
+    this.callbacks.onUserTranscript?.(text);
+    this.setActivity('thinking', `“${text}”`);
+    await this.respond(bridge, text, connectionId, false);
+  }
+
   /**
    * Typed text instead of speech: the same turn from the transcript on (playback, tags and lip sync are identical).
-   * False when it could not start: not connected, or a turn is already running.
+   * With no conversation running it is answered out loud and the microphone stays closed: typing never starts
+   * listening. False when it could not start: still connecting, or a turn is already running.
    */
   async sendText(text: string): Promise<boolean> {
     const bridge = this.getBridge();
     const clean = text.trim();
-    if (!bridge || !clean || this.state.status !== 'connected' || this.busy) {
+    if (!bridge || !clean || this.busy) {
+      return false;
+    }
+    if (this.state.status === 'idle') {
+      return this.runWithoutConversation(
+        DEFAULT_SPEAKER_ID,
+        'Local voice typed turn failed',
+        async (idleBridge, connectionId) => {
+          this.yieldToKevin();
+          this.timing = { endedAt: this.now(), transcriptAt: null };
+          await this.answer(idleBridge, clean, connectionId);
+        },
+      );
+    }
+    if (this.state.status !== 'connected') {
       return false;
     }
     this.busy = true;
@@ -1303,131 +1345,6 @@ class Turn {
   }
 }
 
-export interface Utterance {
-  samples: Float32Array;
-  sampleRate: number;
-  startAt: number;
-  endAt: number;
-}
-
-/** Cuts a gated mic stream into utterances: speech, then `silenceMs` of quiet. */
-export class UtteranceSegmenter {
-  /** Someone is mid-utterance. */
-  get inProgress(): boolean {
-    return this.chunks.length > 0;
-  }
-
-  private chunks: Float32Array[] = [];
-  private startAt = 0;
-  private lastVoiceAt = 0;
-  private speechMs = 0;
-  private sampleRate = 48000;
-
-  constructor(
-    private readonly options: { silenceMs: number; minSpeechMs: number; maxUtteranceMs: number },
-  ) {}
-
-  push(samples: Float32Array, sampleRate: number, nowMs: number): Utterance | null {
-    this.sampleRate = sampleRate;
-    const voiced = rms(samples) > SPEECH_RMS;
-    const frameMs = (samples.length / sampleRate) * 1000;
-
-    if (this.chunks.length === 0) {
-      if (!voiced) {
-        return null;
-      }
-      this.startAt = nowMs - frameMs;
-    }
-    this.chunks.push(Float32Array.from(samples));
-    if (voiced) {
-      this.lastVoiceAt = nowMs;
-      this.speechMs += frameMs;
-    }
-
-    const ended = nowMs - this.lastVoiceAt >= this.options.silenceMs;
-    const tooLong = nowMs - this.startAt >= this.options.maxUtteranceMs;
-    if (!ended && !tooLong) {
-      return null;
-    }
-    return this.flush(nowMs);
-  }
-
-  /** End the utterance in progress now, without waiting for a pause; null if there is none. */
-  flush(nowMs: number): Utterance | null {
-    if (this.chunks.length === 0) {
-      return null;
-    }
-    const utterance: Utterance = {
-      samples: concat(this.chunks),
-      sampleRate: this.sampleRate,
-      startAt: this.startAt,
-      endAt: nowMs,
-    };
-    const speechMs = this.speechMs;
-    this.reset();
-    return speechMs >= this.options.minSpeechMs ? utterance : null;
-  }
-
-  reset(): void {
-    this.chunks = [];
-    this.speechMs = 0;
-  }
-}
-
-/** The utterance from `fromMs` on. */
-export function trimUtterance(utterance: Utterance, fromMs: number): Utterance {
-  if (fromMs <= utterance.startAt) {
-    return utterance;
-  }
-  const offset = Math.round(((fromMs - utterance.startAt) / 1000) * utterance.sampleRate);
-  return {
-    ...utterance,
-    samples: utterance.samples.slice(Math.min(offset, utterance.samples.length)),
-    startAt: Math.min(fromMs, utterance.endAt),
-  };
-}
-
-/** How much of `samples` is speech, counted in processor-sized frames. */
-export function voicedMs(samples: Float32Array, sampleRate: number): number {
-  let voiced = 0;
-  for (let i = 0; i < samples.length; i += PROCESSOR_FRAME) {
-    const frame = samples.subarray(i, i + PROCESSOR_FRAME);
-    if (rms(frame) > SPEECH_RMS) {
-      voiced += frame.length;
-    }
-  }
-  return (voiced / sampleRate) * 1000;
-}
-
-/** 16-bit PCM mono WAV. */
-export function encodeWav(samples: Float32Array, sampleRate: number): ArrayBuffer {
-  const buffer = new ArrayBuffer(44 + samples.length * 2);
-  const view = new DataView(buffer);
-  const writeText = (offset: number, text: string) => {
-    for (let i = 0; i < text.length; i += 1) {
-      view.setUint8(offset + i, text.charCodeAt(i));
-    }
-  };
-  writeText(0, 'RIFF');
-  view.setUint32(4, 36 + samples.length * 2, true);
-  writeText(8, 'WAVE');
-  writeText(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeText(36, 'data');
-  view.setUint32(40, samples.length * 2, true);
-  for (let i = 0; i < samples.length; i += 1) {
-    const clamped = Math.max(-1, Math.min(1, samples[i] ?? 0));
-    view.setInt16(44 + i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
-  }
-  return buffer;
-}
-
 /** Matches the wake phrase (and punctuation after it) at the start of a transcript. */
 export function buildWakePattern(phrase: string): RegExp | null {
   const words = phrase
@@ -1454,26 +1371,6 @@ export function buildWakeSearchPattern(phrase: string): RegExp | null {
     return null;
   }
   return new RegExp(`\\b${words.join('[\\s,.!?-]+')}\\b[\\s,.!?-]*`, 'gi');
-}
-
-function rms(samples: Float32Array): number {
-  let sum = 0;
-  for (let i = 0; i < samples.length; i += 1) {
-    const value = samples[i] ?? 0;
-    sum += value * value;
-  }
-  return samples.length > 0 ? Math.sqrt(sum / samples.length) : 0;
-}
-
-function concat(chunks: Float32Array[]): Float32Array {
-  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-  const result = new Float32Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    result.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return result;
 }
 
 function copyBuffer(bytes: Uint8Array): ArrayBuffer {
