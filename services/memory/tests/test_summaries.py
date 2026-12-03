@@ -72,6 +72,7 @@ def test_extracted_facts_point_at_the_numbered_lines_they_came_from(summary_clie
             "facts": [
                 {"text": "The user is painting the shed green.", "sources": [1, 2, 3, 3, 2.5, "x", 99, 0, -1]},
                 {"text": "The user has a shed.", "sources": "1"},
+                {"text": "Echo suggested blue for the shed.", "sources": [2], "found_by": "assistant"},
             ],
         }
 
@@ -83,6 +84,8 @@ def test_extracted_facts_point_at_the_numbered_lines_they_came_from(summary_clie
     painted = by_text["The user is painting the shed green."]
     assert painted["source_message_ids"] == [first["id"], third["id"]]
     assert by_text["The user has a shed."]["source_message_ids"] == []
+    # The assistant's own findings may cite its lines; a user fact never does.
+    assert by_text["Echo suggested blue for the shed."]["source_message_ids"] == [second["id"]]
 
 
 def test_a_late_message_makes_the_summary_due_again(summary_client, llm):
