@@ -541,6 +541,96 @@ describe('Terminal page', () => {
       });
     });
 
+    describe('Discord', () => {
+      const discord = {
+        name: 'discord',
+        kind: 'discord' as const,
+        item: 'Pippina Discord Token',
+        field: 'credential',
+        mountPath: '/discord',
+      };
+      const withDiscord: TerminalConfig = { ...initial, systems: [discord] };
+
+      it('adds Discord with a unique name', async () => {
+        const api = terminalBridge();
+        render(<TerminalSettings api={api} />);
+        fireEvent.click(await screen.findByText('Add Discord'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({ ...initial, systems: [discord] }),
+        );
+        fireEvent.click(screen.getByText('Add Discord'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith(
+            expect.objectContaining({ systems: [discord, { ...discord, name: 'discord-2' }] }),
+          ),
+        );
+      });
+
+      it('edits the item, the field and the mount path', async () => {
+        const api = terminalBridge(withDiscord);
+        render(<TerminalSettings api={api} />);
+        const item = await screen.findByLabelText('1Password item');
+        fireEvent.change(item, { target: { value: 'Other token' } });
+        fireEvent.blur(item);
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({
+            ...withDiscord,
+            systems: [{ ...discord, item: 'Other token' }],
+          }),
+        );
+        const field = screen.getByLabelText('Field');
+        fireEvent.change(field, { target: { value: 'token' } });
+        fireEvent.blur(field);
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({
+            ...withDiscord,
+            systems: [{ ...discord, item: 'Other token', field: 'token' }],
+          }),
+        );
+        const mount = screen.getByLabelText('Mount path');
+        fireEvent.change(mount, { target: { value: '/chat' } });
+        fireEvent.blur(mount);
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith({
+            ...withDiscord,
+            systems: [{ ...discord, item: 'Other token', field: 'token', mountPath: '/chat' }],
+          }),
+        );
+      });
+
+      it('refuses a mount path that a place uses', async () => {
+        const api = terminalBridge(withDiscord);
+        render(<TerminalSettings api={api} />);
+        const mount = await screen.findByLabelText('Mount path');
+        fireEvent.change(mount, { target: { value: '/shared' } });
+        fireEvent.blur(mount);
+        expect((await screen.findByRole('alert')).textContent).toContain('already used');
+        expect(api.set).not.toHaveBeenCalled();
+      });
+
+      it('lists it on the character, grants it, and removes it with its grants', async () => {
+        const api = terminalBridge(withDiscord);
+        render(<TerminalSettings api={api} />);
+        fireEvent.click(await screen.findByLabelText('Echo uses discord'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+              characters: [{ ...initial.characters[0], systems: ['discord'] }],
+            }),
+          ),
+        );
+        fireEvent.click(screen.getByText('Remove system discord'));
+        await waitFor(() =>
+          expect(api.set).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+              systems: [],
+              characters: [{ ...initial.characters[0], systems: [] }],
+            }),
+          ),
+        );
+      });
+    });
+
     it('offers no system checkboxes while there are no systems', async () => {
       render(<TerminalSettings api={terminalBridge()} />);
       await screen.findByLabelText('Echo sees shared');
