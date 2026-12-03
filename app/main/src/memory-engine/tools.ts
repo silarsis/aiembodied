@@ -366,7 +366,9 @@ export function createMemoryTools(options: MemoryToolsOptions): RegisteredTool[]
     description:
       'Search your long-term memory of past conversations with Kevin and the facts you have saved. Use it when he ' +
       'refers to something from before this conversation, or when knowing his history would help. Returns dated ' +
-      'snippets, best match first, each with an id for open_memory.',
+      'snippets, best match first, each with an id for open_memory. If something may have changed, find the ' +
+      'latest mention: later statements replace earlier ones. Keep what he said apart from what you suggested. If ' +
+      "nothing is found, say you don't remember rather than guess.",
     inputSchema: {
       type: 'object',
       properties: {

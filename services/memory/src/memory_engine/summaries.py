@@ -39,6 +39,7 @@ PERIOD_IMPORTANCE = 0.5
 MAX_TRANSCRIPT_CHARS = 24_000
 MAX_EXISTING_FACTS = 60
 MAX_FACTS_PER_SESSION = 8
+MAX_SOURCES_PER_FACT = 20
 FACT_NAMESPACE = uuid.UUID("6b0f3c1e-8f7a-4f0e-9a51-3d2c7b8e4a10")
 
 SESSION_SCHEMA: dict[str, Any] = {
@@ -55,6 +56,7 @@ SESSION_SCHEMA: dict[str, Any] = {
                     "text": {"type": "string"},
                     "subject": {"type": "string"},
                     "replaces": {"type": ["string", "null"]},
+                    "sources": {"type": "array", "items": {"type": "integer"}},
                 },
                 "required": ["text"],
             },
@@ -169,6 +171,8 @@ class SessionJob:
     last_at: datetime
     covered_seq: int
     transcript: str
+    # Transcript line number -> the message it was rendered from, so a fact can point at its sources.
+    line_messages: dict[int, UUID] = field(default_factory=dict)
     facts: list[tuple[str, str]] = field(default_factory=list)  # (id, text)
     # Which messages the transcript was built from; a summary of anything else is stale.
     revision: str | None = None
@@ -203,11 +207,14 @@ def load_session_job(conn: psycopg.Connection, session_id: UUID) -> SessionJob |
         return None
     agent = session[0] or "Assistant"
     lines = []
+    line_messages: dict[int, UUID] = {}
     for r in rows:
         message = Message(id=r[0], seq=r[1], role=r[2], content=r[3], tool=r[4], created_at=r[5], speaker=r[6])
         line = render_message(message, agent)
         if line:
-            lines.append(line)
+            number = len(lines) + 1
+            line_messages[number] = message.id
+            lines.append(f"[{number}] {line}")
     transcript = "\n".join(lines)
     if len(transcript) > MAX_TRANSCRIPT_CHARS:
         half = MAX_TRANSCRIPT_CHARS // 2
@@ -223,6 +230,7 @@ def load_session_job(conn: psycopg.Connection, session_id: UUID) -> SessionJob |
         last_at=rows[-1][5],
         covered_seq=last_seq,
         transcript=transcript,
+        line_messages=line_messages,
         facts=[(str(f[0]), f[1]) for f in facts],
         revision=_session_revision(conn, session_id),
     )
@@ -241,10 +249,16 @@ def session_prompt(job: SessionJob, tz: tzinfo) -> str:
         '- topics: 1 to 5 short lowercase topic tags, such as "garden" or "car".\n'
         "- facts: durable facts about the user or their world that the assistant should know in "
         "future conversations: preferences, decisions, plans with their dates, people, places, "
-        "possessions. One short sentence each, third person. Not small talk, not facts about the "
-        "assistant, and not facts already known. If one updates or contradicts a known fact, set "
-        '"replaces" to that fact\'s id in square brackets, without the brackets. An empty list is '
-        "fine and usual."
+        "possessions. One short sentence each, third person. Only record what the user themselves "
+        "said, decided or did: something the assistant suggested, offered or gave as an example is "
+        "not a fact about the user unless the user agreed to it. Keep the scope the user gave: if "
+        'they asked once to see a plan before some changes, write "The user asked to see a plan '
+        'before those changes", not "The user prefers plans"; write "prefers" or "always" only when '
+        "the user said so in those terms. Not small talk, not facts about the assistant, and not "
+        'facts already known. Set "sources" to the numbers of the conversation lines (the user\'s '
+        "own) the fact comes from, such as [3, 7]; keep line numbers out of the title and summary. "
+        'If one updates or contradicts a known fact, set "replaces" to that fact\'s id in square '
+        "brackets, without the brackets. An empty list is fine and usual."
     )
 
 
@@ -259,6 +273,17 @@ def _clean_result(result: dict[str, Any]) -> tuple[str, str, list[str]]:
         if text and text not in topics:
             topics.append(text)
     return title, summary, topics[:5]
+
+
+def _source_ids(job: SessionJob, numbers: Any) -> list[UUID]:
+    if not isinstance(numbers, list):
+        return []
+    ids: list[UUID] = []
+    for number in numbers:
+        message_id = job.line_messages.get(number) if isinstance(number, int) and not isinstance(number, bool) else None
+        if message_id and message_id not in ids:
+            ids.append(message_id)
+    return ids[:MAX_SOURCES_PER_FACT]
 
 
 def apply_session(conn: psycopg.Connection, job: SessionJob, result: dict[str, Any], model: str) -> dict[str, Any]:
@@ -311,6 +336,7 @@ def apply_session(conn: psycopg.Connection, job: SessionJob, result: dict[str, A
         if not 3 <= len(text) <= 300 or text.lower() in known_texts:
             continue
         replaces = str(candidate.get("replaces") or "").strip("[] ") or None
+        sources = _source_ids(job, candidate.get("sources"))
         fact_id = uuid.uuid5(FACT_NAMESPACE, f"{job.session_id}:{text.lower()}")
         created = add_fact(
             conn,
@@ -321,6 +347,7 @@ def apply_session(conn: psycopg.Connection, job: SessionJob, result: dict[str, A
                 author="extractor",
                 agent=job.agent,
                 session_id=job.session_id,
+                source_message_ids=sources,
                 supersedes=UUID(replaces) if replaces in known_ids else None,
                 model=model,
             ),
