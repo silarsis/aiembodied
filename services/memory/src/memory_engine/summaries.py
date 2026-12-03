@@ -57,6 +57,7 @@ SESSION_SCHEMA: dict[str, Any] = {
                     "subject": {"type": "string"},
                     "replaces": {"type": ["string", "null"]},
                     "sources": {"type": "array", "items": {"type": "integer"}},
+                    "found_by": {"type": "string", "enum": ["user", "assistant"]},
                 },
                 "required": ["text"],
             },
@@ -171,8 +172,8 @@ class SessionJob:
     last_at: datetime
     covered_seq: int
     transcript: str
-    # Transcript line number -> the message it was rendered from, so a fact can point at its sources.
-    line_messages: dict[int, UUID] = field(default_factory=dict)
+    # Transcript line number -> (message id, role) it was rendered from, so a fact can point at its sources.
+    line_messages: dict[int, tuple[UUID, str]] = field(default_factory=dict)
     facts: list[tuple[str, str]] = field(default_factory=list)  # (id, text)
     # Which messages the transcript was built from; a summary of anything else is stale.
     revision: str | None = None
@@ -207,13 +208,13 @@ def load_session_job(conn: psycopg.Connection, session_id: UUID) -> SessionJob |
         return None
     agent = session[0] or "Assistant"
     lines = []
-    line_messages: dict[int, UUID] = {}
+    line_messages: dict[int, tuple[UUID, str]] = {}
     for r in rows:
         message = Message(id=r[0], seq=r[1], role=r[2], content=r[3], tool=r[4], created_at=r[5], speaker=r[6])
         line = render_message(message, agent)
         if line:
             number = len(lines) + 1
-            line_messages[number] = message.id
+            line_messages[number] = (message.id, message.role)
             lines.append(f"[{number}] {line}")
     transcript = "\n".join(lines)
     if len(transcript) > MAX_TRANSCRIPT_CHARS:
@@ -238,25 +239,30 @@ def load_session_job(conn: psycopg.Connection, session_id: UUID) -> SessionJob |
 
 def session_prompt(job: SessionJob, tz: tzinfo) -> str:
     known = "\n".join(f"- [{fid}] {text}" for fid, text in job.facts) or "(none yet)"
+    agent = job.agent or "the assistant"
     when = job.started_at.astimezone(tz).strftime("%A %d %B %Y, %H:%M")
     return (
-        f"Facts already known about the user:\n{known}\n\n"
-        f"Conversation on {when} with {job.agent or 'the assistant'}:\n{job.transcript}\n\n"
+        f"Facts already known:\n{known}\n\n"
+        f"Conversation on {when} with {agent}:\n{job.transcript}\n\n"
         "Write:\n"
         "- title: 3 to 8 words naming what the conversation was about.\n"
         "- summary: 2 to 6 sentences in the past tense: what was discussed, decided or planned, "
         "with any names, dates and numbers that matter.\n"
         '- topics: 1 to 5 short lowercase topic tags, such as "garden" or "car".\n'
-        "- facts: durable facts about the user or their world that the assistant should know in "
-        "future conversations: preferences, decisions, plans with their dates, people, places, "
-        "possessions. One short sentence each, third person. Only record what the user themselves "
+        "- facts: durable facts worth knowing in future conversations, one short sentence each, "
+        'third person, each with "found_by". Two kinds:\n'
+        '  - found_by "user": about the user or their world: preferences, decisions, plans with '
+        "their dates, people, places, possessions. Only record what the user themselves "
         "said, decided or did: something the assistant suggested, offered or gave as an example is "
         "not a fact about the user unless the user agreed to it. Keep the scope the user gave: if "
         'they asked once to see a plan before some changes, write "The user asked to see a plan '
         'before those changes", not "The user prefers plans"; write "prefers" or "always" only when '
-        "the user said so in those terms. Not small talk, not facts about the assistant, and not "
-        'facts already known. Set "sources" to the numbers of the conversation lines (the user\'s '
-        "own) the fact comes from, such as [3, 7]; keep line numbers out of the title and summary. "
+        "the user said so in those terms.\n"
+        f'  - found_by "assistant": what {agent} found out, read, worked out or decided, such as a '
+        f'search result or a conclusion, named as theirs: "{agent} found that…", "{agent} decided…".\n'
+        "Not small talk and not facts already known. "
+        'Set "sources" to the numbers of the conversation lines the fact comes from, such as [3, 7] '
+        "(for a user fact, the user's own lines); keep line numbers out of the title and summary. "
         'If one updates or contradicts a known fact, set "replaces" to that fact\'s id in square '
         "brackets, without the brackets. An empty list is fine and usual."
     )
@@ -275,14 +281,15 @@ def _clean_result(result: dict[str, Any]) -> tuple[str, str, list[str]]:
     return title, summary, topics[:5]
 
 
-def _source_ids(job: SessionJob, numbers: Any) -> list[UUID]:
+def _source_ids(job: SessionJob, numbers: Any, user_only: bool) -> list[UUID]:
     if not isinstance(numbers, list):
         return []
     ids: list[UUID] = []
     for number in numbers:
-        message_id = job.line_messages.get(number) if isinstance(number, int) and not isinstance(number, bool) else None
-        if message_id and message_id not in ids:
-            ids.append(message_id)
+        line = job.line_messages.get(number) if isinstance(number, int) and not isinstance(number, bool) else None
+        # A fact about the user is backed only by the user's own words, never by the assistant's suggestion.
+        if line and not (user_only and line[1] != "user") and line[0] not in ids:
+            ids.append(line[0])
     return ids[:MAX_SOURCES_PER_FACT]
 
 
@@ -336,7 +343,7 @@ def apply_session(conn: psycopg.Connection, job: SessionJob, result: dict[str, A
         if not 3 <= len(text) <= 300 or text.lower() in known_texts:
             continue
         replaces = str(candidate.get("replaces") or "").strip("[] ") or None
-        sources = _source_ids(job, candidate.get("sources"))
+        sources = _source_ids(job, candidate.get("sources"), user_only=candidate.get("found_by") != "assistant")
         fact_id = uuid.uuid5(FACT_NAMESPACE, f"{job.session_id}:{text.lower()}")
         created = add_fact(
             conn,
