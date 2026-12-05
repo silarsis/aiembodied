@@ -3,6 +3,7 @@ full context of one memory."""
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from collections.abc import Sequence
@@ -13,10 +14,15 @@ from uuid import UUID
 import psycopg
 
 from .embed import Embedder, to_pgvector
+from .rerank import Reranker
+
+log = logging.getLogger("memory_engine")
 
 # Reciprocal rank fusion constant, and how many candidates each search contributes.
 RRF_K = 60
 CANDIDATES = 30
+# How many of the fused top a reranker re-scores.
+RERANK_CANDIDATES = 30
 # Recency is a gentle boost, not a cut-off: a strong match from years ago still wins.
 RECENCY_WEIGHT = 0.3
 RECENCY_HALF_LIFE_DAYS = 90.0
@@ -128,6 +134,7 @@ def hybrid_search(
     query: str,
     *,
     embedder: Embedder | None = None,
+    reranker: Reranker | None = None,
     start: datetime | None = None,
     end: datetime | None = None,
     agent: str | None = None,
@@ -143,7 +150,10 @@ def hybrid_search(
     then nudged by recency and importance. `sources` limits where rows come from (conversation
     memory by default, so Home Assistant events stay out); None searches them all. Full-text uses any of the query's words, so a spoken
     question still matches. Each result carries `similarity` (cosine, when embedded) so callers
-    can set their own bar."""
+    can set their own bar. With a `reranker`, the top RERANK_CANDIDATES of the fused list are
+    re-scored against the query by it and ordered by that (as a probability) instead of the
+    fused score; each such result carries the raw score as `rerank`. A failing reranker leaves
+    the fused order."""
     params: dict[str, Any] = {
         "query": query,
         "start": start,
@@ -222,12 +232,14 @@ def hybrid_search(
     ).fetchall()
     now = now or datetime.now(timezone.utc)
     results = []
+    multipliers: dict[str, float] = {}
     for r in rows:
         rank = ranks[r[0]]
         fused = sum(1.0 / (RRF_K + rank[key]) for key in ("text_rank", "vector_rank") if key in rank)
         age_days = max(0.0, (now - r[6]).total_seconds() / 86400.0)
         recency = 1.0 + RECENCY_WEIGHT * math.pow(2.0, -age_days / RECENCY_HALF_LIFE_DAYS)
         importance = 0.75 + 0.5 * float(r[8])
+        multipliers[str(r[0])] = recency * importance
         results.append(
             {
                 "id": str(r[0]),
@@ -242,11 +254,33 @@ def hybrid_search(
                 "source": r[10],
                 "score": fused * recency * importance,
                 "similarity": rank.get("similarity"),
+                "rerank": None,
                 "matched": [key.removesuffix("_rank") for key in ("text_rank", "vector_rank") if key in rank],
             }
         )
     results.sort(key=lambda item: item["score"], reverse=True)
+    if reranker is not None:
+        _rerank(results, query, reranker, multipliers)
     return results[:limit]
+
+
+def _rerank(results: list[dict[str, Any]], query: str, reranker: Reranker, multipliers: dict[str, float]) -> None:
+    """Re-order the head of `results` in place by the reranker's score; see hybrid_search."""
+    head = results[:RERANK_CANDIDATES]
+    try:
+        scores = reranker.score(query, [item["text"] for item in head])
+    except Exception as error:  # noqa: BLE001 - a missing model must not fail search
+        log.warning("Reranker %s failed, keeping the fused order: %s", reranker.name, error)
+        return
+    for item, raw in zip(head, scores, strict=True):
+        item["rerank"] = raw
+        item["score"] = _sigmoid(raw) * multipliers[item["id"]]
+    head.sort(key=lambda item: item["score"], reverse=True)
+    results[: len(head)] = head
+
+
+def _sigmoid(x: float) -> float:
+    return 1.0 / (1.0 + math.exp(-x)) if x >= 0 else math.exp(x) / (1.0 + math.exp(x))
 
 
 def timeline(

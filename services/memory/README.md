@@ -19,7 +19,10 @@ What exists so far (phases 1 to 4):
   fusion, with a small boost for recent and important items. Embeddings come from a local model
   on the CPU ([fastembed](https://github.com/qdrant/fastembed), `BAAI/bge-small-en-v1.5`, 384
   dimensions, about 130 MB on first use), made in the background so writes never wait for them.
-  Until an item is embedded it is still found by full text.
+  Until an item is embedded it is still found by full text. Explicit searches (the agent's
+  recall tool, the Memory panel) then re-score the top 30 with a local cross-encoder
+  (`jinaai/jina-reranker-v1-turbo-en`), which reads the query and each text together. The
+  automatic recall on each voice turn skips it. If the model is missing, the fused order stays.
 - **Timeline and detail.** What was talked about over a period, conversation by conversation, and
   any one memory in full with the exchanges around it.
 - **Session brief.** `GET /v1/brief`: the saved facts (pinned first) and how the last
@@ -69,6 +72,8 @@ offset), `MEMORY_SESSION_QUIET_MINUTES` (10) and `MEMORY_IDLE_SECONDS` (120).
 Settings: `MEMORY_EMBEDDER` is `fastembed` (default), `fake` (hashed words, for wiring tests) or
 `off` (full text only); `MEMORY_EMBED_MODEL` picks another fastembed model, which must make
 384-dimension vectors. The model is kept in `%LOCALAPPDATA%\aiembodied\memory\models` (`MEMORY_EMBED_CACHE` to move it). If it can't be fetched, search carries on with full text and tries the model again every five minutes.
+`MEMORY_RERANKER` is `fastembed` (default) or `off`; `MEMORY_RERANK_MODEL` picks another fastembed
+cross-encoder. It shares the model folder and the five-minute retry; without it, search keeps its fused order.
 
 The HTTP contract is in [API.md](API.md).
 

@@ -46,6 +46,18 @@ def main(argv=None) -> None:
         help="fastembed model; must make 384-dimension vectors (MEMORY_EMBED_MODEL)",
     )
     ap.add_argument(
+        "--reranker",
+        choices=["fastembed", "off"],
+        default=os.environ.get("MEMORY_RERANKER", "fastembed"),
+        help="fastembed: a local cross-encoder that reorders explicit searches (default); "
+        "off: keep the fused order (MEMORY_RERANKER)",
+    )
+    ap.add_argument(
+        "--rerank-model",
+        default=os.environ.get("MEMORY_RERANK_MODEL"),
+        help="fastembed cross-encoder model, default jinaai/jina-reranker-v1-turbo-en (MEMORY_RERANK_MODEL)",
+    )
+    ap.add_argument(
         "--llm-url",
         default=os.environ.get("MEMORY_LLM_URL", "http://127.0.0.1:1234/v1"),
         help="OpenAI-compatible endpoint for background summaries and fact extraction; "
@@ -141,6 +153,7 @@ def main(argv=None) -> None:
 
     from .embed import make_embedder
     from .llm import make_llm
+    from .rerank import make_reranker
     from .summaries import Summariser, resolve_timezone
 
     llm = make_llm(a.llm_url, a.llm_model, os.environ.get("MEMORY_LLM_API_KEY") or None)
@@ -187,6 +200,7 @@ def main(argv=None) -> None:
         a.database_url,
         a.schema,
         embedder=make_embedder(a.embedder, a.embed_model),
+        reranker=make_reranker(a.reranker, a.rerank_model),
         summariser=summariser,
         settings_file=settings_file,
         home_configs=home_configs,
