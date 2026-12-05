@@ -39,6 +39,7 @@ from . import (
     summaries,
 )
 from .embed import Embedder
+from .rerank import Reranker
 from .summaries import Summariser
 
 log = logging.getLogger("memory_engine")
@@ -282,6 +283,7 @@ class Engine:
         schema: str,
         retry_seconds: float = 5.0,
         embedder: Embedder | None = None,
+        reranker: Reranker | None = None,
         embed_inline: bool = False,
         summariser: Summariser | None = None,
         settings_file: Path | None = None,
@@ -307,6 +309,8 @@ class Engine:
         # None: full-text search only. embed_inline (tests): embed during each write instead of
         # in the background worker.
         self.embedder = embedder
+        # None: explicit searches keep the fused order.
+        self.reranker = reranker
         self.embed_inline = embed_inline
         self.embed_error: str | None = None
         self._wake_embedder = threading.Event()
@@ -323,6 +327,13 @@ class Engine:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
+    def _warm_reranker(self) -> None:
+        assert self.reranker is not None
+        try:
+            self.reranker.score("warm-up", ["warm-up"])
+        except Exception as error:  # noqa: BLE001 - search falls back to the fused order; status shows it
+            log.warning("Rerank model %s did not load: %s", self.reranker.name, error)
+
     def start(self, in_background: bool = True) -> None:
         if in_background:
             self._mirror_thread = threading.Thread(target=self._mirror_loop, name="memory-mirror", daemon=True)
@@ -333,6 +344,10 @@ class Engine:
         if self.embedder is not None and not self.embed_inline:
             self._embed_thread = threading.Thread(target=self._embed_loop, name="memory-embed", daemon=True)
             self._embed_thread.start()
+        if self.reranker is not None and in_background:
+            # Load (and on first run download) the model now, so the first search in a live
+            # conversation doesn't wait for it.
+            threading.Thread(target=self._warm_reranker, name="memory-rerank-warm", daemon=True).start()
         if in_background:
             self.homes.start()
         if in_background:
@@ -620,6 +635,7 @@ def create_app(engine: Engine, *, api_token: str | None = None, connect_in_backg
             "schema": engine.schema,
             "schema_version": engine.schema_version,
             "embedder": engine.embedder.name if engine.embedder else None,
+            "reranker": engine.reranker.name if engine.reranker else None,
         }
         homes = engine.home_status()["homes"]
         body["home"] = {
@@ -640,6 +656,8 @@ def create_app(engine: Engine, *, api_token: str | None = None, connect_in_backg
         body["storage"] = engine.storage_view()
         if engine.embed_error:
             body["embedder_error"] = "embedding is failing; see the engine's log"
+        if engine.reranker is not None and engine.reranker.failure:
+            body["reranker_error"] = "reranking is failing; see the engine's log"
         if engine.error:
             body["error"] = "database not reachable yet; see the engine's log"
         if engine.ready:
@@ -744,6 +762,7 @@ def create_app(engine: Engine, *, api_token: str | None = None, connect_in_backg
                     conn,
                     q,
                     embedder=engine.embedder,
+                    reranker=engine.reranker,
                     start=start,
                     end=end,
                     agent=agent,

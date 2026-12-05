@@ -269,3 +269,77 @@ def test_forgetting_a_session_tombstones_its_extracted_facts_index_rows(summary_
             f"SELECT 1 FROM {schema}.tombstones WHERE table_name = 'recall_index' AND row_id = %s", (fact_index,)
         ).fetchone()
     assert row is not None
+
+
+class ReverseReranker:
+    """Scores texts so the fused order flips: the first candidate gets the lowest score."""
+
+    name = "fake-reverse"
+    failure = None
+
+    def score(self, query, texts):
+        return [float(i) for i in range(len(texts))]
+
+
+class BrokenReranker:
+    name = "fake-broken"
+    failure = "model missing"
+
+    def score(self, query, texts):
+        raise RuntimeError("model missing")
+
+
+def _tomato_turns(client):
+    session = uuid4()
+    post(
+        client,
+        message(session, "user", "garden tomatoes need watering", 0),
+        message(session, "user", "tomatoes ripen in summer", 60),
+        message(session, "user", "tomatoes and basil grow together", 120),
+    )
+
+
+def _search(client, **kwargs):
+    """hybrid_search for "tomatoes", straight against the client's engine."""
+    from memory_engine.recall import hybrid_search
+
+    engine = client.app.state.engine
+    with engine.connection() as conn:
+        return hybrid_search(conn, "tomatoes", embedder=engine.embedder, **kwargs)
+
+
+def test_reranker_reorders_the_fused_results_and_reports_its_score(client):
+    _tomato_turns(client)
+    fused = _search(client)
+    reranked = _search(client, reranker=ReverseReranker())
+    assert all(item["rerank"] is None for item in fused)
+    assert len(fused) == 3
+    assert [item["id"] for item in reranked] == [item["id"] for item in reversed(fused)]
+    assert sorted(item["rerank"] for item in reranked) == [0.0, 1.0, 2.0]
+    assert all(item["similarity"] is not None and item["matched"] for item in reranked)
+
+
+def test_failing_reranker_keeps_the_fused_order(client, caplog):
+    _tomato_turns(client)
+    fused = _search(client)
+    with caplog.at_level("WARNING", logger="memory_engine"):
+        result = _search(client, reranker=BrokenReranker())
+    assert [item["id"] for item in result] == [item["id"] for item in fused]
+    assert all(item["rerank"] is None for item in result)
+    assert "model missing" in caplog.text
+
+
+def test_search_endpoint_reranks_and_health_names_the_reranker(database_url, schema):
+    from fastapi.testclient import TestClient
+    from memory_engine.app import Engine, create_app
+    from memory_engine.embed import FakeEmbedder
+
+    engine = Engine(database_url, schema, embedder=FakeEmbedder(), reranker=BrokenReranker(), embed_inline=True)
+    with TestClient(create_app(engine, connect_in_background=False)) as client:
+        post(client, message(uuid4(), "user", "tomatoes need water", 0))
+        health = client.get("/health").json()
+        assert health["reranker"] == "fake-broken"
+        assert "reranker_error" in health
+        assert client.get("/v1/search", params={"q": "tomatoes"}).json()["results"][0]["rerank"] is None
+        engine.reranker = ReverseReranker()
+        assert client.get("/v1/search", params={"q": "tomatoes"}).json()["results"][0]["rerank"] == 0.0

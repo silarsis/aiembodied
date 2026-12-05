@@ -9,12 +9,12 @@ reachable yet, and the client should queue and retry.
 
 ```json
 {"status": "ok", "version": "0.1.0", "database": "ready", "schema": "memory", "schema_version": 2,
- "embedder": "BAAI/bge-small-en-v1.5", "counts": {"sessions": 12, "messages": 340, "indexed": 160},
+ "embedder": "BAAI/bge-small-en-v1.5", "reranker": "jinaai/jina-reranker-v1-turbo-en", "counts": {"sessions": 12, "messages": 340, "indexed": 160},
  "home": {"configured": false, "connected": 0, "homes": 0}}
 ```
 
 `status` is `starting` (with `error`) until the database is reachable and migrated. `embedder` is
-null when embeddings are off; `embedder_error` says why the model failed to load.
+null when embeddings are off; `embedder_error` says why the model failed to load. `reranker` is null when reranking is off; `reranker_error` appears when its model failed to load.
 
 ## `PUT /v1/sessions/{id}`
 
@@ -62,7 +62,8 @@ Search the recall index (turns and facts), best first. `source` is `conversation
 and vector matches; `mode=text` is full text only. `kind` may repeat (`turn`, `fact`); `exclude`
 is a comma-separated list of result ids to leave out. Each result has `id`, `kind`, `source_id`,
 `session_id`, `agent`, `period_start`, `period_end`, `text`, `score`, `similarity` (cosine, when
-both sides are embedded) and `matched` (`["text", "vector"]`).
+both sides are embedded), `matched` (`["text", "vector"]`) and `rerank` (the cross-encoder's raw score, or null). In hybrid mode the top 30 are ordered by the reranker when one is
+loaded; `/v1/recall` does not use it.
 
 Long texts are also embedded in overlapping windows of a few sentences, and a row's `similarity`
 is the closer of its whole and its best window, so a long exchange or summary is found by what it
