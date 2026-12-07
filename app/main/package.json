@@ -18,7 +18,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@opentelemetry/api": "1.9.0",
     "@opentelemetry/context-async-hooks": "3.1.1",
-    "@opentelemetry/core": "2.12.0",
+    "@opentelemetry/core": "3.1.2",
     "@opentelemetry/sdk-trace-base": "2.12.0",
     "@picovoice/pvrecorder-node": "^1.2.9",
     "@pixiv/three-vrm": "^3.5.5",
